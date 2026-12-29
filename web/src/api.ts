@@ -1,4 +1,4 @@
-import type { AppConfig, GroupSummary, Invite, Me } from '../../shared/protocol.ts';
+import type { AppConfig, GroupSummary, Invite, Me, NewStop } from '../../shared/protocol.ts';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -37,6 +37,8 @@ export const api = {
   approve: (groupId: string, userId: string) => call<void>('POST', `${member(groupId, userId)}/approve`),
   remove: (groupId: string, userId: string) => call<void>('DELETE', member(groupId, userId)),
   startSharing: (groupId: string, hours: 1 | 8 | null) => call<void>('PUT', `/api/groups/${groupId}/share`, { hours }),
+  addStop: (groupId: string, stop: NewStop) => call<{ stopId: string }>('POST', `/api/groups/${groupId}/stops`, stop),
+  removeStop: (groupId: string, stopId: string) => call<void>('DELETE', `/api/groups/${groupId}/stops/${stopId}`),
   stopSharing: (groupId: string) => call<void>('DELETE', `/api/groups/${groupId}/share`),
 };
 

@@ -7,9 +7,8 @@ const src = resolve(import.meta.dirname, 'web/src');
 const outDir = resolve(import.meta.dirname, 'dist/pages');
 
 const { googleClientId, backendUrl } = JSON.parse(readFileSync(resolve(import.meta.dirname, 'pages.config.json'), 'utf8')) as Record<string, string>;
-/** Until both are filled in, the page is the simulated demo. */
-const connected = Boolean(googleClientId && backendUrl);
-const folder = resolve(src, connected ? 'gas' : 'demo');
+if (!googleClientId || !backendUrl) throw new Error('Fill in googleClientId and backendUrl in pages.config.json first.');
+const folder = resolve(src, 'gas');
 
 /** GitHub Pages has no server, so the two modules that talk to one are replaced. */
 const swapServer: Plugin = {
@@ -30,12 +29,11 @@ const pagesFallback: Plugin = {
 
 export default defineConfig({
   root: 'web',
-  base: process.env.DEMO_BASE ?? '/GeoGang/',
+  base: process.env.PAGES_BASE ?? '/GeoGang/',
   plugins: [swapServer, react(), pagesFallback],
   define: {
     'import.meta.env.VITE_GOOGLE_CLIENT_ID': JSON.stringify(googleClientId),
     'import.meta.env.VITE_BACKEND_URL': JSON.stringify(backendUrl),
-    'import.meta.env.VITE_DEMO': JSON.stringify(!connected),
   },
   worker: { format: 'es' },
   build: { outDir, emptyOutDir: true, assetsInlineLimit: 0, chunkSizeWarningLimit: 1500 },

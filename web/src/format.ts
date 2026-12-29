@@ -1,5 +1,3 @@
-import type { Position } from '../../shared/protocol.ts';
-
 const COLORS = ['#C2185B', '#B24A00', '#7B2CBF', '#00695C', '#8A1C1C', '#455A00', '#5D4037', '#00618A'];
 export const YOU_COLOR = '#2B3AF0';
 export const STALE_COLOR = '#5B5870';
@@ -21,13 +19,6 @@ export function colorsFor(ids: string[]): Map<string, string> {
 }
 
 export const initialOf = (name: string) => (Array.from(name.trim())[0] ?? '?').toUpperCase();
-
-export function metersBetween(a: Position, b: Position): number {
-  const rad = Math.PI / 180;
-  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2
-    + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
-}
 
 export function distanceText(meters: number): string {
   if (meters < 1_000) return `${Math.round(meters / 10) * 10} m`;

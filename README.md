@@ -28,7 +28,7 @@ Data stays in memory until you add a Sheet.
    Copy `client_email` to `GOOGLE_SERVICE_ACCOUNT_EMAIL` and `private_key` to `GOOGLE_PRIVATE_KEY`, in double quotes
    with its `\n` kept. Delete the JSON file afterwards.
 4. **Sheet.** Create an empty Google Sheet and share it, as Editor, with the service account's email only.
-   Copy the id from its address to `SHEET_ID`. The app creates the four tabs itself.
+   Copy the id from its address to `SHEET_ID`. The app creates the tabs itself.
 5. Set `SESSION_SECRET` (`openssl rand -base64 48`) and `DEV_LOGIN=false`, then restart.
 
 If the OAuth app is in *Testing*, only the test users you list can sign in.
@@ -52,7 +52,7 @@ data. That rules out serverless hosting and autoscaling above 1.
 GitHub Pages can't run a server, so the published page can use an Apps Script attached to a Google Sheet instead.
 It follows the same group rules (`server/groups.ts`). Phones check in every 10 seconds rather than staying connected.
 
-Until `pages.config.json` is filled in, the page is a demo with simulated people.
+`pages.config.json` must be filled in before the page will build.
 
 1. **Sign-in.** In https://console.cloud.google.com create a *Web application* OAuth client with the authorized JavaScript
    origin `https://<you>.github.io`. Put its client ID in `pages.config.json`. A client ID is public, not a secret.
@@ -62,11 +62,11 @@ Until `pages.config.json` is filled in, the page is a demo with simulated people
    Settings* turn on *Show "appsscript.json"* and paste that file too.
 4. Run `setup` once and approve access. The script can open only this Sheet, and calls Google to check sign-ins.
 5. *Deploy > New deployment > Web app*, run as *you*, access *Anyone*. Put the `/exec` address in `pages.config.json`.
-6. Commit and push. The page switches from the demo to the real app.
+6. Commit and push. The workflow publishes the page.
 
 After changing `gas/` or the client ID, rebuild, paste again, and use *Manage deployments > Edit > New version* so the address stays the same.
 
-- The Sheet holds users, groups and members. **Positions are never written to it**; they stay in a temporary cache for at
+- The Sheet holds users, groups, members and stops. **Positions and arrivals are never written to it**; positions stay in a temporary cache for at
   most 6 hours, and are deleted when you stop sharing or leave.
 - Hand edits to the Sheet are picked up within 5 minutes.
 - It's meant for a few small groups at a time. For more, use the server above.
@@ -82,6 +82,17 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
 - `shareUntil` of 253402300799000 means "until I stop". Times are Unix milliseconds.
 - Google Sheets keeps version history, so old positions can remain there after the app deletes them. Restrict who can
   open the Sheet.
+
+## Stops and arrival alerts
+
+- Any member can add a stop (20 per group). Whoever added it, or the group owner, can remove it.
+- Someone reaches a stop the first time they come within its radius: 50, 100, 250 or 500 m. The backend decides, so every
+  phone agrees. It joins a person's last two positions, which catches driving past between updates, and ignores positions too
+  vague to be sure.
+- Everyone with the group open gets a banner, a chime and, on Android, a vibration. Others see it when they next open the group.
+  There are no notifications while the page is closed.
+- Arrivals are kept in memory for 6 hours, so someone still at a stop after that is announced again. Restarting the Node
+  server also clears them.
 
 ## Rules worth knowing
 

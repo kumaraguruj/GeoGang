@@ -1,11 +1,14 @@
+import type { Reached } from '../server/groups.ts';
+import { ARRIVAL_LIFETIME_MS } from '../shared/constants.ts';
 import type { Row } from '../server/tables.ts';
 import type { Position } from '../shared/protocol.ts';
 
-/** What the Sheet holds. Positions are deliberately absent: Sheets keeps version history, a cache doesn't. */
-export interface SheetData { Users: Row<'Users'>[]; Groups: Row<'Groups'>[]; Members: Row<'Members'>[] }
+/** What the Sheet holds. Positions and arrivals are deliberately absent: Sheets keeps version history, a cache doesn't. */
+export interface SheetData { Users: Row<'Users'>[]; Groups: Row<'Groups'>[]; Members: Row<'Members'>[]; Stops: Row<'Stops'>[] }
 export type SheetTab = keyof SheetData;
 type Cell = string | number | boolean;
-type Kind = 'text' | 'number' | 'flag';
+type Kind = 'text' | 'number' | 'decimal' | 'flag';
+const FORMATS: Record<Kind, string> = { text: '@', number: '0', decimal: '0.000000', flag: '0' };
 
 const COLUMNS: { [T in SheetTab]: { [C in keyof SheetData[T][number]]: Kind } } = {
   Users: { userId: 'text', name: 'text', email: 'text', photoUrl: 'text', createdAt: 'number' },
@@ -13,9 +16,12 @@ const COLUMNS: { [T in SheetTab]: { [C in keyof SheetData[T][number]]: Kind } } 
     groupId: 'text', name: 'text', ownerId: 'text', codeHash: 'text', codeExpiresAt: 'number', approvalRequired: 'flag', createdAt: 'number',
   },
   Members: { groupId: 'text', userId: 'text', role: 'text', status: 'text', shareUntil: 'number' },
+  Stops: {
+    stopId: 'text', groupId: 'text', name: 'text', lat: 'decimal', lng: 'decimal', radius: 'number', createdBy: 'text', createdAt: 'number',
+  },
 };
 const TABS = Object.keys(COLUMNS) as SheetTab[];
-const DATA_KEY = 'sheet-data';
+const DATA_KEY = 'sheet-data-2';
 const DATA_SECONDS = 300;
 const MAX_CACHE_CHARS = 90_000;
 const MAX_CACHE_SECONDS = 21_600;
@@ -47,7 +53,7 @@ function readTab(tab: SheetTab): unknown[] {
       const kind = kinds[name]!;
       if (kind === 'text') return [name, String(cell).trimStart()];
       // Stop on a bad value: guessing would save the guess over it.
-      if (typeof cell !== (kind === 'number' ? 'number' : 'boolean')) throw new Error(`"${tab}" row ${r + 2}, column ${name}: expected a ${kind}`);
+      if (typeof cell !== (kind === 'flag' ? 'boolean' : 'number')) throw new Error(`"${tab}" row ${r + 2}, column ${name}: expected a ${kind}`);
       return [name, cell];
     }))];
   });
@@ -62,7 +68,7 @@ function writeTab(tab: SheetTab, rows: object[]): void {
     const short = rows.length + 1 - sheet.getMaxRows();
     if (short > 0) sheet.insertRowsAfter(sheet.getMaxRows(), short + 200);
     const range = sheet.getRange(2, 1, rows.length, names.length);
-    range.setNumberFormats(rows.map(() => names.map((name) => (kinds[name] === 'text' ? '@' : '0'))));
+    range.setNumberFormats(rows.map(() => names.map((name) => FORMATS[kinds[name]!])));
     range.setValues(rows.map((row) => names.map((name) => toCell((row as Record<string, Cell>)[name]!))));
   }
   if (before > rows.length) sheet.getRange(2 + rows.length, 1, before - rows.length, names.length).clearContent();
@@ -109,13 +115,31 @@ export function readCached(): SheetData {
 
 const positionKey = (groupId: string, userId: string) => `at:${groupId}:${userId}`;
 
-export function readPositions(groupId: string, userIds: string[]): Row<'LastLocations'>[] {
-  if (!userIds.length) return [];
-  const found = cache().getAll(userIds.map((id) => positionKey(groupId, id))) as Record<string, string>;
-  return userIds.flatMap((userId) => {
-    const json = found[positionKey(groupId, userId)];
-    return json ? [{ groupId, userId, ...(JSON.parse(json) as Position) }] : [];
-  });
+const reachedKey = (groupId: string, userId: string) => `reached:${groupId}:${userId}`;
+
+/** Where people are, and which stops they have reached. */
+export function readLive(groupId: string, userIds: string[]) {
+  const keys = userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]);
+  const found = (keys.length ? cache().getAll(keys) : {}) as Record<string, string>;
+  const positions: Row<'LastLocations'>[] = [];
+  const arrivals: { groupId: string; userId: string; reached: Reached }[] = [];
+  for (const userId of userIds) {
+    const position = found[positionKey(groupId, userId)];
+    const reached = found[reachedKey(groupId, userId)];
+    if (position) positions.push({ groupId, userId, ...(JSON.parse(position) as Position) });
+    if (reached) arrivals.push({ groupId, userId, reached: JSON.parse(reached) as Reached });
+  }
+  return { positions, arrivals };
+}
+
+/** Only this person's own phone writes this entry, so two phones never overwrite each other. */
+export function writeReached(groupId: string, userId: string, reached: Reached): void {
+  const recent = Object.entries(reached).filter(([, at]) => Date.now() - at <= ARRIVAL_LIFETIME_MS);
+  cache().put(reachedKey(groupId, userId), JSON.stringify(Object.fromEntries(recent)), MAX_CACHE_SECONDS);
+}
+
+export function forgetPeople(groupId: string, userIds: string[]): void {
+  if (userIds.length) cache().removeAll(userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]));
 }
 
 export function writePosition(groupId: string, userId: string, position: Position, shareUntil: number): void {

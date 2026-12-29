@@ -102,6 +102,23 @@ test('two phones see each other move, and stopping removes the position', async 
   expect(store.data.Members).toHaveLength(2);
 });
 
+test('a stop reaches every phone, and so does an arrival', async () => {
+  const [asha, ravi] = [await login('Asha'), await login('Ravi')];
+  const { groupId, code } = await makeGroup(asha);
+  await call(ravi, 'POST', '/api/groups/join', { code });
+  const [a, r] = [phone(asha, groupId), phone(ravi, groupId)];
+  await a.state(() => true);
+  const made = await call(ravi, 'POST', `/api/groups/${groupId}/stops`, { name: 'Falls', lat: 13.08, lng: 80.27, radius: 50 });
+  expect((await call(ravi, 'POST', `/api/groups/${groupId}/stops`, { name: '', lat: 13, lng: 80, radius: 50 })).status).toBe(400);
+  await a.state((g) => g.stops[0]?.name === 'Falls');
+  await call(asha, 'PUT', `/api/groups/${groupId}/share`, { hours: 1 });
+  a.socket.send(JSON.stringify({ type: 'position', lat: 13.0801, lng: 80.27, accuracy: 12 }));
+  const { stops } = await r.state((g) => g.stops[0]?.arrivals.length === 1);
+  expect(stops[0]!.arrivals[0]!.userId).toBe('dev:asha');
+  expect((await call(ravi, 'DELETE', `/api/groups/${groupId}/stops/${made.body.stopId}`)).status).toBe(204);
+  await a.state((g) => g.stops.length === 0);
+});
+
 test('a pending person sees nothing until approved, and removal cuts them off', async () => {
   const [asha, ravi] = [await login('Asha'), await login('Ravi')];
   const { groupId, code } = await makeGroup(asha, true);

@@ -9,7 +9,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { OAuth2Client } from 'google-auth-library';
 import { z } from 'zod';
-import { createGroupBody, joinBody, shareBody, type AppConfig, type Me } from '../shared/protocol.ts';
+import { createGroupBody, joinBody, shareBody, stopBody, type AppConfig, type Me } from '../shared/protocol.ts';
 import type { Config } from './config.ts';
 import { AppError, Groups } from './groups.ts';
 import { nodeCrypto } from './node-crypto.ts';
@@ -47,6 +47,7 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
     groupChanged: (id) => realtime.groupChanged(id),
     positionChanged: (id, userId, position) => realtime.positionChanged(id, userId, position),
     memberRemoved: (id, userId) => realtime.memberRemoved(id, userId),
+    arrivalsChanged: (id) => realtime.groupChanged(id),
   });
   const writer = new WriteBehind(persistence, (tab) => groups.rows(tab), app.log);
   realtime.groups = groups;
@@ -170,6 +171,16 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
   });
   app.delete('/api/groups/:id/share', async (request, reply) => {
     groups.stopSharing(currentUser(request).id, idParam.parse(request.params).id);
+    return reply.code(204).send();
+  });
+
+  app.post('/api/groups/:id/stops', async (request) => {
+    const me = currentUser(request);
+    return groups.addStop(me.id, idParam.parse(request.params).id, stopBody.parse(request.body));
+  });
+  app.delete('/api/groups/:id/stops/:stopId', async (request, reply) => {
+    const { id, stopId } = idParam.extend({ stopId: z.uuid() }).parse(request.params);
+    groups.removeStop(currentUser(request).id, id, stopId);
     return reply.code(204).send();
   });
 

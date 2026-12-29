@@ -1,13 +1,14 @@
 import { AppError, Groups, type GroupEvents } from '../server/groups.ts';
+import { STOP_RADII } from '../shared/constants.ts';
 import type { Position, ServerMessage } from '../shared/protocol.ts';
 import { newSession, readSession, scriptCrypto, verifyGoogle } from './auth.ts';
 import {
-  forgetPositions, readCached, readPositions, readSheet, saveSheet, underLimit, withLock, writePosition, type SheetData, type SheetTab,
+  forgetPeople, forgetPositions, readCached, readLive, readSheet, saveSheet, underLimit, withLock, writePosition, writeReached, type SheetData, type SheetTab,
 } from './storage.ts';
 
 type Body = Record<string, unknown>;
 
-const quiet: GroupEvents = { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {} };
+const quiet: GroupEvents = { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {}, arrivalsChanged() {} };
 
 function text(body: Body, key: string, max: number, problem: string): string {
   const value = body[key];
@@ -30,7 +31,7 @@ function change<T>(work: (groups: Groups) => T): T {
     const dirty = new Set<string>();
     const groups = new Groups({ ...readSheet(), LastLocations: [] }, scriptCrypto, { ...quiet, dirty: (tab) => dirty.add(tab) });
     const result = work(groups);
-    const all = { Users: groups.rows('Users'), Groups: groups.rows('Groups'), Members: groups.rows('Members') } as SheetData;
+    const all = { Users: groups.rows('Users'), Groups: groups.rows('Groups'), Members: groups.rows('Members'), Stops: groups.rows('Stops') } as SheetData;
     const changes = Object.fromEntries((Object.keys(all) as SheetTab[]).filter((t) => dirty.has(t)).map((t) => [t, all[t]]));
     if (Object.keys(changes).length) saveSheet(changes, all);
     return result;
@@ -43,12 +44,14 @@ const peopleIn = (data: SheetData, groupId: string) => data.Members.filter((m) =
 function sync(userId: string, body: Body): ServerMessage {
   const groupId = groupIdIn(body);
   const data = readCached();
-  const groups = new Groups({ ...data, LastLocations: readPositions(groupId, peopleIn(data, groupId)) }, scriptCrypto, {
+  const { positions, arrivals } = readLive(groupId, peopleIn(data, groupId));
+  const groups = new Groups({ ...data, LastLocations: positions }, scriptCrypto, {
     ...quiet,
+    arrivalsChanged: writeReached,
     positionChanged: (id, who, position) => {
       writePosition(id, who, position, data.Members.find((m) => m.groupId === id && m.userId === who)!.shareUntil);
     },
-  });
+  }, Date.now, arrivals);
   const membership = groups.membership(userId, groupId);
   if (!membership) return { type: 'removed' };
   if (membership.status === 'pending') return { type: 'pending', groupName: membership.groupName };
@@ -98,7 +101,7 @@ function handle(body: Body): unknown {
       const before = peopleIn(readCached(), groupId);
       change((groups) => groups.remove(userId, groupId, gone));
       const after = new Set(peopleIn(readCached(), groupId));
-      return forgetPositions(groupId, [...new Set([...before, gone])].filter((id) => !after.has(id)));
+      return forgetPeople(groupId, [...new Set([...before, gone])].filter((id) => !after.has(id)));
     }
     case 'share': {
       const { hours } = body;
@@ -112,6 +115,15 @@ function handle(body: Body): unknown {
       change((groups) => groups.stopSharing(userId, groupId));
       return forgetPositions(groupId, [userId]);
     }
+    case 'addStop': {
+      limit(20);
+      const name = text(body, 'name', 40, 'Name the stop, in 40 characters or fewer.');
+      const { lat, lng } = positionIn({ lat: body.lat, lng: body.lng, accuracy: 0 });
+      const radius = STOP_RADII.find((r) => r === body.radius);
+      if (!radius) throw new AppError(400, 'Choose how close counts as reached.');
+      return change((groups) => groups.addStop(userId, groupIdIn(body), { name, lat, lng, radius }));
+    }
+    case 'removeStop': return change((groups) => groups.removeStop(userId, groupIdIn(body), text(body, 'stopId', 36, 'Stop not found.')));
     default: throw new AppError(404, 'Unknown request.');
   }
 }

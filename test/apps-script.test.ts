@@ -33,7 +33,7 @@ test('two people in one group see each other, and stopping hides you', () => {
   expect([after.sharing, after.position]).toEqual([false, null]);
   expect([...gas.cache.keys()].filter((k) => k.startsWith('at:'))).toEqual([`at:${groupId}:${ravi.id}`]);
   // Positions never reach the Sheet or its version history.
-  expect([...gas.sheets.keys()].sort()).toEqual(['Groups', 'Members', 'Users']);
+  expect([...gas.sheets.keys()].sort()).toEqual(['Groups', 'Members', 'Stops', 'Users']);
 });
 
 test('approval is required before anything is visible, and removal ends it', () => {
@@ -99,4 +99,50 @@ test('bad input is refused, and guessing codes is limited', () => {
   expect(asha.call('nonsense').status).toBe(404);
   const statuses = Array.from({ length: 11 }, () => asha.call('join', { code: 'ZZZZZZ' }).status);
   expect(statuses.slice(-2)).toEqual([404, 429]);
+});
+
+test('everyone hears once when someone reaches a stop', () => {
+  const [asha, ravi, eve] = [signIn('1', 'Asha'), signIn('2', 'Ravi'), signIn('3', 'Eve')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  ravi.ok('join', { code: invite });
+  const camp = { groupId, name: '=Base camp', lat: 13.08, lng: 80.27, radius: 100 };
+  const { stopId } = ravi.ok('addStop', camp);
+  expect(eve.call('addStop', camp).status).toBe(404);
+  expect(asha.call('addStop', { ...camp, radius: 7 }).status).toBe(400);
+  expect(asha.call('addStop', { ...camp, lat: 91 }).status).toBe(400);
+  const stopSeenBy = (who: typeof asha) => who.ok('sync', { groupId }).group.stops[0];
+  expect(stopSeenBy(asha)).toMatchObject({ id: stopId, name: '=Base camp', lat: 13.08, radius: 100, removable: true, arrivals: [] });
+
+  asha.ok('share', { groupId, hours: null });
+  const move = (lat: number, accuracy = 10) => { vi.advanceTimersByTime(10_000); return asha.ok('sync', { groupId, position: { lat, lng: 80.27, accuracy } }).group.stops[0].arrivals; };
+  expect(move(13.07)).toEqual([]);
+  expect(move(13.0801, 900)).toEqual([]);
+  expect(move(13.07)).toEqual([]);
+  // From 1 km south to 1 km north between two updates: drove straight past.
+  const [arrival] = move(13.09);
+  expect(arrival.userId).toBe(asha.id);
+  expect(move(13.08)).toEqual([arrival]);
+  expect(stopSeenBy(ravi).arrivals).toEqual([arrival]);
+
+  // Arrivals say where someone was, so they stay out of the Sheet and expire.
+  expect(JSON.stringify([...gas.sheets.values()].map((s) => [...s.cells.values()]))).not.toContain(String(arrival.at));
+  vi.advanceTimersByTime(6 * 3_600_000 + 1);
+  expect(stopSeenBy(ravi).arrivals).toEqual([]);
+});
+
+test('only whoever added a stop, or the owner, can remove it', () => {
+  const [asha, ravi, mala] = [signIn('1', 'Asha'), signIn('2', 'Ravi'), signIn('3', 'Mala')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  for (const who of [ravi, mala]) who.ok('join', { code: invite });
+  const add = (who: typeof asha) => who.ok('addStop', { groupId, name: 'Falls', lat: 1, lng: 2, radius: 50 }).stopId;
+  const [first, second] = [add(ravi), add(ravi)];
+  expect(mala.call('removeStop', { groupId, stopId: first }).status).toBe(403);
+  ravi.ok('removeStop', { groupId, stopId: first });
+  asha.ok('removeStop', { groupId, stopId: second });
+  expect(asha.ok('sync', { groupId }).group.stops).toEqual([]);
+  for (let i = 0; i < 20; i++) { if (i === 15) vi.advanceTimersByTime(61_000); add(mala); }
+  vi.advanceTimersByTime(61_000);
+  expect(mala.call('addStop', { groupId, name: 'x', lat: 1, lng: 2, radius: 50 }).status).toBe(409);
+  asha.ok('remove', { groupId, userId: asha.id });
+  expect([...gas.sheets.get('Stops')!.cells.keys()].every((key) => key.startsWith('1:'))).toBe(true);
 });

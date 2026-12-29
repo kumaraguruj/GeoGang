@@ -68,19 +68,17 @@ export function SignIn({ config, onSignedIn }: { config: AppConfig; onSignedIn: 
             event.preventDefault();
             api.signInDev(name).then(onSignedIn, (e: unknown) => setError(messageOf(e)));
           }}>
-            <label htmlFor="dev-name">{config.demo ? 'Your name' : 'Development sign-in: any name'}</label>
+            <label htmlFor="dev-name">Development sign-in: any name</label>
             <div className="row">
               <input id="dev-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required />
-              <button className="dark">{config.demo ? 'Try it' : 'Sign in'}</button>
+              <button className="dark">Sign in</button>
             </div>
           </form>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <p className="small">
-          {config.demo
-            ? 'This is a demo. The other people are simulated, and nobody sees your name or location.'
-            : 'We use your name, email and photo so the group knows who you are. Signing in doesn’t share your location.'}
-          {' '}<a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy policy</a>
+          We use your name, email and photo so the group knows who you are. Signing in doesn’t share your location.{' '}
+          <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy policy</a>
         </p>
       </section>
     </main>

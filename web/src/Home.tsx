@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { GroupSummary, Invite, Me } from '../../shared/protocol.ts';
 import { api, messageOf } from './api.ts';
+import { colorsFor, initialOf } from './format.ts';
+import { Logo } from './Logo.tsx';
 import { InviteCard } from './InviteCard.tsx';
 
 interface Props { me: Me; joinCode: string; open: (groupId: string) => void; onSignOut: () => void }
@@ -24,19 +26,22 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
     try { open((await api.join(code)).groupId); } catch (e) { setError(messageOf(e)); setBusy(false); }
   };
 
+  const tints = colorsFor((groups ?? []).map((g) => g.id));
+
   if (creating) return <Create back={() => { setCreating(false); load(); }} open={open} />;
   return (
     <main className="page">
       <header className="row between">
-        <p className="small">Signed in as {me.email}</p>
+        <span className="wordmark"><Logo size={34} pin="#2B3AF0" />GeoGang</span>
         <button className="link" onClick={onSignOut}>Sign out</button>
       </header>
-      <h1>Your groups</h1>
+      <div><h1>Your groups</h1><p className="small account">Signed in as {me.email}</p></div>
       {groups === null ? <p role="status">Loading…</p> : groups.length > 0 ? (
         <ul className="groups">
           {groups.map((group) => (
             <li key={group.id}>
               <button onClick={() => open(group.id)}>
+                <i aria-hidden="true" style={{ background: tints.get(group.id) }}>{initialOf(group.name)}</i>
                 <strong>{group.name}</strong>
                 <span>{group.pending ? 'Waiting for approval' : `${group.members} ${group.members === 1 ? 'person' : 'people'}`}</span>
               </button>

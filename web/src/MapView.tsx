@@ -2,46 +2,73 @@ import type { FeatureCollection } from 'geojson';
 import { LngLatBounds, Map as MapLibre, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { useEffect, useRef, useState } from 'react';
-import type { Position } from '../../shared/protocol.ts';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { Point } from '../../shared/geo.ts';
+import type { Position, Stop } from '../../shared/protocol.ts';
 
 setWorkerUrl(workerUrl);
 
 export interface Pin { id: string; name: string; initial: string; color: string; stale: boolean; position: Position }
 
-/** A circle of `position.accuracy` metres as a GeoJSON polygon. */
-function accuracyArea(position: Position | null): FeatureCollection {
-  if (!position) return { type: 'FeatureCollection', features: [] };
-  const dLat = position.accuracy / 111_320;
-  const dLng = dLat / Math.max(0.01, Math.cos((position.lat * Math.PI) / 180));
-  const ring = Array.from({ length: 49 }, (_, i) => {
-    const angle = (i / 48) * 2 * Math.PI;
-    return [position.lng + dLng * Math.cos(angle), position.lat + dLat * Math.sin(angle)];
-  });
-  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }] };
+interface Circle { lat: number; lng: number; meters: number }
+
+/** Circles measured in metres, as GeoJSON polygons. */
+function circles(list: Circle[]): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: list.map(({ lat, lng, meters }) => {
+      const dLat = meters / 111_320;
+      const dLng = dLat / Math.max(0.01, Math.cos((lat * Math.PI) / 180));
+      const ring = Array.from({ length: 49 }, (_, i) => {
+        const angle = (i / 48) * 2 * Math.PI;
+        return [lng + dLng * Math.cos(angle), lat + dLat * Math.sin(angle)];
+      });
+      return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
+    }),
+  };
+}
+
+function stopMarker(name: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.className = 'stop-pin';
+  const label = document.createElement('span');
+  label.textContent = name;
+  button.append(label);
+  return button;
 }
 
 interface Props {
-  styleUrl: string; pins: Pin[]; youId: string; selectedId: string | null; onSelect: (id: string) => void;
+  styleUrl: string; pins: Pin[]; stops: Stop[]; youId: string; selectedId: string | null;
+  onSelectPerson: (id: string) => void; onSelectStop: (id: string) => void;
+  /** While a stop is being placed: how close counts as reaching it. */
+  placing: number | null;
+  /** Lets the parent read the middle of the map. */
+  centre: RefObject<() => Point | null>;
 }
 
-export function MapView({ styleUrl, pins, youId, selectedId, onSelect }: Props) {
+export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const markers = useRef(new Map<string, { marker: Marker; button: HTMLButtonElement }>());
-  const select = useRef(onSelect);
+  const stopMarkers = useRef(new Map<string, { marker: Marker; button: HTMLButtonElement }>());
+  const select = useRef({ person: onSelectPerson, stop: onSelectStop });
   const fitted = useRef(false);
   const [loaded, setLoaded] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  select.current = onSelect;
+  select.current = { person: onSelectPerson, stop: onSelectStop };
+  centre.current = () => {
+    const middle = mapRef.current?.getCenter().wrap();
+    return middle ? { lat: middle.lat, lng: middle.lng } : null;
+  };
 
   const fitAll = () => {
     const map = mapRef.current;
-    if (!map || !pins.length) return;
+    if (!map || !(pins.length || stops.length)) return;
     const bounds = new LngLatBounds();
     // Clears the header and a pin's height, but leaves room on short screens.
     const top = Math.min(140, map.getContainer().clientHeight * 0.4);
     for (const { position } of pins) bounds.extend([position.lng, position.lat]);
+    for (const stop of stops) bounds.extend([stop.lng, stop.lat]);
     const animate = fitted.current && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     map.fitBounds(bounds, { padding: { top, bottom: 50, left: 50, right: 50 }, maxZoom: 16, animate, maxDuration: 1_500 });
     fitted.current = true;
@@ -56,9 +83,12 @@ export function MapView({ styleUrl, pins, youId, selectedId, onSelect }: Props) 
       return;
     }
     mapRef.current = map;
-    const placed = markers.current;
+    const placed = [markers.current, stopMarkers.current];
     map.on('load', () => {
-      map.addSource('accuracy', { type: 'geojson', data: accuracyArea(null) });
+      map.addSource('stops', { type: 'geojson', data: circles([]) });
+      map.addLayer({ id: 'stops', type: 'fill', source: 'stops', paint: { 'fill-color': '#FFB800', 'fill-opacity': 0.22 } });
+      map.addLayer({ id: 'stops-edge', type: 'line', source: 'stops', paint: { 'line-color': '#8A5A00', 'line-width': 1.5, 'line-dasharray': [3, 2] } });
+      map.addSource('accuracy', { type: 'geojson', data: circles([]) });
       map.addLayer({ id: 'accuracy', type: 'fill', source: 'accuracy', paint: { 'fill-color': '#2B3AF0', 'fill-opacity': 0.16 } });
       setLoaded(true);
       setProblem(null);
@@ -66,21 +96,24 @@ export function MapView({ styleUrl, pins, youId, selectedId, onSelect }: Props) 
     map.on('error', () => { if (!map.isStyleLoaded()) setProblem('The map background didn’t load. Positions are still live.'); });
     const resize = new ResizeObserver(() => map.resize());
     resize.observe(box.current!);
-    return () => { resize.disconnect(); placed.clear(); mapRef.current = null; map.remove(); };
+    return () => { resize.disconnect(); for (const kind of placed) kind.clear(); mapRef.current = null; map.remove(); };
   }, [styleUrl]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    // Someone who has just appeared off-screen should be brought into view, once.
+    let hidden = false;
     for (const pin of pins) {
       let entry = markers.current.get(pin.id);
       if (!entry) {
         const button = document.createElement('button');
         button.className = 'pin';
         button.append(document.createElement('span'));
-        button.addEventListener('click', (event) => { event.stopPropagation(); select.current(pin.id); });
+        button.addEventListener('click', (event) => { event.stopPropagation(); select.current.person(pin.id); });
         entry = { button, marker: new Marker({ element: button, anchor: 'bottom' }).setLngLat([pin.position.lng, pin.position.lat]).addTo(map) };
         markers.current.set(pin.id, entry);
+        if (fitted.current && placing === null && !map.getBounds().contains([pin.position.lng, pin.position.lat])) hidden = true;
       }
       const { button, marker } = entry;
       marker.setLngLat([pin.position.lng, pin.position.lat]);
@@ -93,13 +126,50 @@ export function MapView({ styleUrl, pins, youId, selectedId, onSelect }: Props) 
     for (const [id, { marker }] of markers.current) {
       if (!pins.some((pin) => pin.id === id)) { marker.remove(); markers.current.delete(id); }
     }
-    if (!fitted.current && pins.length) fitAll();
+    for (const stop of stops) {
+      let entry = stopMarkers.current.get(stop.id);
+      if (!entry) {
+        const button = stopMarker(stop.name);
+        button.addEventListener('click', (event) => { event.stopPropagation(); select.current.stop(stop.id); });
+        entry = { button, marker: new Marker({ element: button, anchor: 'top' }).setLngLat([stop.lng, stop.lat]).addTo(map) };
+        stopMarkers.current.set(stop.id, entry);
+      }
+      entry.button.ariaLabel = `Show stop ${stop.name}`;
+      entry.button.classList.toggle('done', stop.arrivals.length > 0);
+      entry.button.classList.toggle('selected', stop.id === selectedId);
+    }
+    for (const [id, { marker }] of stopMarkers.current) {
+      if (!stops.some((stop) => stop.id === id)) { marker.remove(); stopMarkers.current.delete(id); }
+    }
+    if (hidden || (!fitted.current && (pins.length || stops.length))) fitAll();
   });
 
   const you = pins.find((pin) => pin.id === youId)?.position ?? null;
   useEffect(() => {
-    if (loaded) mapRef.current?.getSource<GeoJSONSource>('accuracy')?.setData(accuracyArea(you));
+    if (loaded) mapRef.current?.getSource<GeoJSONSource>('accuracy')?.setData(circles(you ? [{ ...you, meters: you.accuracy }] : []));
   }, [loaded, you]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!loaded || !map) return;
+    const draw = () => {
+      const list = stops.map((stop) => ({ lat: stop.lat, lng: stop.lng, meters: stop.radius }));
+      const middle = map.getCenter();
+      if (placing !== null) list.push({ lat: middle.lat, lng: middle.lng, meters: placing });
+      map.getSource<GeoJSONSource>('stops')?.setData(circles(list));
+    };
+    draw();
+    if (placing === null) return;
+    map.on('move', draw);
+    return () => { map.off('move', draw); };
+  }, [loaded, stops, placing]);
+
+  // A 500 m circle is pointless on a map of all India, so start close enough to aim.
+  const aiming = placing !== null;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (aiming && map && map.getZoom() < 13) map.easeTo({ zoom: 13, ...(you ? { center: [you.lng, you.lat] as [number, number] } : {}) });
+  }, [aiming]);
 
   // When you start sharing, bring yourself and everyone else into view.
   const placed = you !== null;
@@ -108,9 +178,9 @@ export function MapView({ styleUrl, pins, youId, selectedId, onSelect }: Props) 
   }, [placed]);
 
   useEffect(() => {
-    const pin = pins.find((p) => p.id === selectedId);
+    const target: Point | undefined = pins.find((p) => p.id === selectedId)?.position ?? stops.find((s) => s.id === selectedId);
     const map = mapRef.current;
-    if (pin && map) map.easeTo({ center: [pin.position.lng, pin.position.lat], zoom: Math.max(map.getZoom(), 14) });
+    if (target && map) map.easeTo({ center: [target.lng, target.lat], zoom: Math.max(map.getZoom(), 14) });
     // Only when the choice changes: following every update would fight someone panning the map.
   }, [selectedId]);
 
@@ -118,7 +188,12 @@ export function MapView({ styleUrl, pins, youId, selectedId, onSelect }: Props) 
     <div className="map">
       <div ref={box} className="map-canvas" />
       {problem && <p className="map-note" role="status">{problem}</p>}
-      {pins.length > 0 && <button className="fit" onClick={fitAll}>Fit everyone</button>}
+      {aiming && (
+        <div className="aim" aria-hidden="true">
+          <svg width="44" height="54" viewBox="0 0 44 54"><path d="M22 53L14 40h16z" fill="#14162B" /><rect x="2" y="2" width="40" height="40" rx="12" fill="#FFD45C" stroke="#14162B" strokeWidth="3" /><path d="M15 33V12h15l-4 5.500 4 5.500H15" fill="#14162B" stroke="#14162B" strokeWidth="2.500" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </div>
+      )}
+      {!aiming && (pins.length > 0 || stops.length > 0) && <button className="fit" onClick={fitAll}>Fit everyone</button>}
     </div>
   );
 }

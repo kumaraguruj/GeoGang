@@ -31,6 +31,26 @@ var GeoGang = (() => {
 
   // shared/constants.ts
   var FOREVER = 253402300799e3;
+  var STOP_RADII = [50, 100, 250, 500];
+  var MAX_STOPS = 20;
+  var ARRIVAL_LIFETIME_MS = 6 * 36e5;
+
+  // shared/geo.ts
+  var EARTH_METERS = 6371e3;
+  var RAD = Math.PI / 180;
+  function metersToPath(target, from, to) {
+    const wrap = (degrees) => (degrees + 540) % 360 - 180;
+    const flat = (p) => ({
+      x: wrap(p.lng - target.lng) * RAD * EARTH_METERS * Math.cos(target.lat * RAD),
+      y: (p.lat - target.lat) * RAD * EARTH_METERS
+    });
+    const a = flat(from);
+    const b = flat(to);
+    const [dx, dy] = [b.x - a.x, b.y - a.y];
+    const length = dx * dx + dy * dy;
+    const along = length ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / length)) : 0;
+    return Math.hypot(a.x + along * dx, a.y + along * dy);
+  }
 
   // server/groups.ts
   var HOUR = 36e5;
@@ -45,10 +65,11 @@ var GeoGang = (() => {
       __publicField(this, "status", status);
     }
   };
+  var PATH_GAP = 6e4;
   var SOON = 500;
   var LOCATIONS_EVERY = 3e4;
   var Groups = class {
-    constructor(data, crypto, events, now = Date.now) {
+    constructor(data, crypto, events, now = Date.now, arrivals = []) {
       __publicField(this, "crypto", crypto);
       __publicField(this, "events", events);
       __publicField(this, "now", now);
@@ -56,19 +77,26 @@ var GeoGang = (() => {
       __publicField(this, "groups", /* @__PURE__ */ new Map());
       __publicField(this, "members", /* @__PURE__ */ new Map());
       __publicField(this, "positions", /* @__PURE__ */ new Map());
-      var _a, _b, _c;
+      __publicField(this, "stops", /* @__PURE__ */ new Map());
+      /** Group, then person. Kept in memory only, because it says where people have been. */
+      __publicField(this, "arrivals", /* @__PURE__ */ new Map());
+      var _a, _b, _c, _d, _e;
       for (const user of data.Users) this.users.set(user.userId, user);
       for (const group of data.Groups) {
         this.groups.set(group.groupId, group);
         this.members.set(group.groupId, /* @__PURE__ */ new Map());
         this.positions.set(group.groupId, /* @__PURE__ */ new Map());
+        this.stops.set(group.groupId, /* @__PURE__ */ new Map());
+        this.arrivals.set(group.groupId, /* @__PURE__ */ new Map());
       }
+      for (const stop of data.Stops) (_a = this.stops.get(stop.groupId)) == null ? void 0 : _a.set(stop.stopId, stop);
       for (const m of data.Members) {
-        if (this.users.has(m.userId)) (_a = this.members.get(m.groupId)) == null ? void 0 : _a.set(m.userId, m);
+        if (this.users.has(m.userId)) (_b = this.members.get(m.groupId)) == null ? void 0 : _b.set(m.userId, m);
       }
       for (const { groupId, userId, ...position } of data.LastLocations) {
-        if ((_b = this.members.get(groupId)) == null ? void 0 : _b.has(userId)) (_c = this.positions.get(groupId)) == null ? void 0 : _c.set(userId, position);
+        if ((_c = this.members.get(groupId)) == null ? void 0 : _c.has(userId)) (_d = this.positions.get(groupId)) == null ? void 0 : _d.set(userId, position);
       }
+      for (const { groupId, userId, reached } of arrivals) (_e = this.arrivals.get(groupId)) == null ? void 0 : _e.set(userId, reached);
     }
     rows(tab) {
       switch (tab) {
@@ -78,6 +106,8 @@ var GeoGang = (() => {
           return [...this.groups.values()];
         case "Members":
           return [...this.members.values()].flatMap((m) => [...m.values()]);
+        case "Stops":
+          return [...this.stops.values()].flatMap((s) => [...s.values()]);
         case "LastLocations":
           return [...this.positions].flatMap(([groupId, byUser]) => [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
       }
@@ -124,6 +154,8 @@ var GeoGang = (() => {
       this.groups.set(groupId, group);
       this.members.set(groupId, /* @__PURE__ */ new Map([[userId, { groupId, userId, role: "owner", status: "active", shareUntil: 0 }]]));
       this.positions.set(groupId, /* @__PURE__ */ new Map());
+      this.stops.set(groupId, /* @__PURE__ */ new Map());
+      this.arrivals.set(groupId, /* @__PURE__ */ new Map());
       this.events.dirty("Members", SOON);
       return this.newCode(userId, groupId);
     }
@@ -168,6 +200,7 @@ var GeoGang = (() => {
     }
     /** The owner can remove anyone; anyone can leave. When the owner leaves, the group is deleted. */
     remove(actorId, groupId, userId) {
+      var _a;
       const all = this.members.get(groupId);
       const actor = all == null ? void 0 : all.get(actorId);
       if (!all || !actor) throw new AppError(404, "Group not found.");
@@ -179,10 +212,14 @@ var GeoGang = (() => {
         this.groups.delete(groupId);
         this.members.delete(groupId);
         this.positions.delete(groupId);
+        if ((_a = this.stops.get(groupId)) == null ? void 0 : _a.size) this.events.dirty("Stops", 0);
+        this.stops.delete(groupId);
+        this.arrivals.delete(groupId);
         this.events.dirty("Groups", 0);
       } else {
         all.delete(userId);
         this.positions.get(groupId).delete(userId);
+        this.arrivals.get(groupId).delete(userId);
       }
       this.events.dirty("Members", 0);
       this.events.dirty("LastLocations", 0);
@@ -203,13 +240,38 @@ var GeoGang = (() => {
       var _a;
       const member = (_a = this.members.get(groupId)) == null ? void 0 : _a.get(userId);
       if (!member || member.status !== "active" || member.shareUntil <= this.now()) return false;
+      const previous = this.positions.get(groupId).get(userId);
       const position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now() };
       this.positions.get(groupId).set(userId, position);
       this.events.dirty("LastLocations", LOCATIONS_EVERY);
       this.events.positionChanged(groupId, userId, position);
+      this.checkStops(groupId, userId, previous, position);
       return true;
     }
-    /** Ends expired shares and deletes positions older than a day. */
+    /** Any member can add a stop for the whole group. */
+    addStop(userId, groupId, { name, lat, lng, radius }) {
+      this.activeMember(userId, groupId);
+      const stops = this.stops.get(groupId);
+      if (stops.size >= MAX_STOPS) throw new AppError(409, `A group can have ${MAX_STOPS} stops. Remove one first.`);
+      const stopId = this.crypto.id();
+      stops.set(stopId, { stopId, groupId, name, lat, lng, radius, createdBy: userId, createdAt: this.now() });
+      this.events.dirty("Stops", SOON);
+      this.events.groupChanged(groupId);
+      return { stopId };
+    }
+    removeStop(userId, groupId, stopId) {
+      const member = this.activeMember(userId, groupId);
+      const stop = this.stops.get(groupId).get(stopId);
+      if (!stop) return;
+      if (stop.createdBy !== userId && member.role !== "owner") {
+        throw new AppError(403, "Only the person who added this stop, or the group owner, can remove it.");
+      }
+      this.stops.get(groupId).delete(stopId);
+      for (const reached of this.arrivals.get(groupId).values()) delete reached[stopId];
+      this.events.dirty("Stops", SOON);
+      this.events.groupChanged(groupId);
+    }
+    /** Ends expired shares, and deletes positions older than a day and arrivals older than six hours. */
     sweep() {
       const now = this.now();
       for (const [groupId, all] of this.members) {
@@ -226,6 +288,14 @@ var GeoGang = (() => {
             positions.delete(userId);
             this.events.dirty("LastLocations", 0);
             changed = true;
+          }
+        }
+        for (const reached of this.arrivals.get(groupId).values()) {
+          for (const [stopId, at] of Object.entries(reached)) {
+            if (now - at > ARRIVAL_LIFETIME_MS) {
+              delete reached[stopId];
+              changed = true;
+            }
           }
         }
         if (changed) this.events.groupChanged(groupId);
@@ -261,11 +331,42 @@ var GeoGang = (() => {
             position: sharing ? (_a = this.positions.get(groupId).get(m.userId)) != null ? _a : null : null
           };
         }),
+        stops: [...this.stops.get(groupId).values()].map((s) => ({
+          id: s.stopId,
+          name: s.name,
+          lat: s.lat,
+          lng: s.lng,
+          radius: s.radius,
+          removable: owner || s.createdBy === userId,
+          arrivals: [...this.arrivals.get(groupId)].flatMap(([who, reached]) => {
+            const at = reached[s.stopId];
+            return at !== void 0 && now - at <= ARRIVAL_LIFETIME_MS && this.members.get(groupId).has(who) ? [{ userId: who, at }] : [];
+          }).sort((a, b) => a.at - b.at)
+        })),
         pending: owner ? all.filter((m) => m.status === "pending").map((m) => {
           const user = this.users.get(m.userId);
           return { id: m.userId, name: user.name, email: user.email };
         }) : []
       };
+    }
+    /** Records each stop the first time this person comes within its radius. */
+    checkStops(groupId, userId, previous, position) {
+      var _a;
+      const reached = (_a = this.arrivals.get(groupId).get(userId)) != null ? _a : {};
+      let news = false;
+      for (const stop of this.stops.get(groupId).values()) {
+        const at = reached[stop.stopId];
+        if (at !== void 0 && position.updatedAt - at <= ARRIVAL_LIFETIME_MS) continue;
+        const precise = (p) => p.accuracy <= Math.max(100, stop.radius);
+        if (!precise(position)) continue;
+        const joined = previous && precise(previous) && previous.updatedAt >= stop.createdAt && position.updatedAt - previous.updatedAt <= PATH_GAP;
+        if (metersToPath(stop, joined ? previous : position, position) > stop.radius) continue;
+        reached[stop.stopId] = position.updatedAt;
+        news = true;
+      }
+      if (!news) return;
+      this.arrivals.get(groupId).set(userId, reached);
+      this.events.arrivalsChanged(groupId, userId, reached);
     }
     endSharing(member) {
       member.shareUntil = 0;
@@ -361,6 +462,7 @@ var GeoGang = (() => {
   }
 
   // gas/storage.ts
+  var FORMATS = { text: "@", number: "0", decimal: "0.000000", flag: "0" };
   var COLUMNS = {
     Users: { userId: "text", name: "text", email: "text", photoUrl: "text", createdAt: "number" },
     Groups: {
@@ -372,10 +474,20 @@ var GeoGang = (() => {
       approvalRequired: "flag",
       createdAt: "number"
     },
-    Members: { groupId: "text", userId: "text", role: "text", status: "text", shareUntil: "number" }
+    Members: { groupId: "text", userId: "text", role: "text", status: "text", shareUntil: "number" },
+    Stops: {
+      stopId: "text",
+      groupId: "text",
+      name: "text",
+      lat: "decimal",
+      lng: "decimal",
+      radius: "number",
+      createdBy: "text",
+      createdAt: "number"
+    }
   };
   var TABS = Object.keys(COLUMNS);
-  var DATA_KEY = "sheet-data";
+  var DATA_KEY = "sheet-data-2";
   var DATA_SECONDS = 300;
   var MAX_CACHE_CHARS = 9e4;
   var MAX_CACHE_SECONDS = 21600;
@@ -402,7 +514,7 @@ var GeoGang = (() => {
         const cell = cells[c];
         const kind = kinds[name];
         if (kind === "text") return [name, String(cell).trimStart()];
-        if (typeof cell !== (kind === "number" ? "number" : "boolean")) throw new Error(`"${tab}" row ${r + 2}, column ${name}: expected a ${kind}`);
+        if (typeof cell !== (kind === "flag" ? "boolean" : "number")) throw new Error(`"${tab}" row ${r + 2}, column ${name}: expected a ${kind}`);
         return [name, cell];
       }))];
     });
@@ -416,7 +528,7 @@ var GeoGang = (() => {
       const short = rows.length + 1 - sheet.getMaxRows();
       if (short > 0) sheet.insertRowsAfter(sheet.getMaxRows(), short + 200);
       const range = sheet.getRange(2, 1, rows.length, names.length);
-      range.setNumberFormats(rows.map(() => names.map((name) => kinds[name] === "text" ? "@" : "0")));
+      range.setNumberFormats(rows.map(() => names.map((name) => FORMATS[kinds[name]])));
       range.setValues(rows.map((row) => names.map((name) => toCell(row[name]))));
     }
     if (before > rows.length) sheet.getRange(2 + rows.length, 1, before - rows.length, names.length).clearContent();
@@ -455,13 +567,26 @@ var GeoGang = (() => {
     });
   }
   var positionKey = (groupId, userId) => `at:${groupId}:${userId}`;
-  function readPositions(groupId, userIds) {
-    if (!userIds.length) return [];
-    const found = cache().getAll(userIds.map((id) => positionKey(groupId, id)));
-    return userIds.flatMap((userId) => {
-      const json = found[positionKey(groupId, userId)];
-      return json ? [{ groupId, userId, ...JSON.parse(json) }] : [];
-    });
+  var reachedKey = (groupId, userId) => `reached:${groupId}:${userId}`;
+  function readLive(groupId, userIds) {
+    const keys = userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]);
+    const found = keys.length ? cache().getAll(keys) : {};
+    const positions = [];
+    const arrivals = [];
+    for (const userId of userIds) {
+      const position = found[positionKey(groupId, userId)];
+      const reached = found[reachedKey(groupId, userId)];
+      if (position) positions.push({ groupId, userId, ...JSON.parse(position) });
+      if (reached) arrivals.push({ groupId, userId, reached: JSON.parse(reached) });
+    }
+    return { positions, arrivals };
+  }
+  function writeReached(groupId, userId, reached) {
+    const recent = Object.entries(reached).filter(([, at]) => Date.now() - at <= ARRIVAL_LIFETIME_MS);
+    cache().put(reachedKey(groupId, userId), JSON.stringify(Object.fromEntries(recent)), MAX_CACHE_SECONDS);
+  }
+  function forgetPeople(groupId, userIds) {
+    if (userIds.length) cache().removeAll(userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]));
   }
   function writePosition(groupId, userId, position, shareUntil) {
     const seconds = Math.min(MAX_CACHE_SECONDS, Math.ceil((shareUntil - position.updatedAt) / 1e3));
@@ -483,6 +608,7 @@ var GeoGang = (() => {
   }, groupChanged() {
   }, positionChanged() {
   }, memberRemoved() {
+  }, arrivalsChanged() {
   } };
   function text(body, key, max, problem) {
     const value = body[key];
@@ -502,7 +628,7 @@ var GeoGang = (() => {
       const dirty = /* @__PURE__ */ new Set();
       const groups = new Groups({ ...readSheet(), LastLocations: [] }, scriptCrypto, { ...quiet, dirty: (tab) => dirty.add(tab) });
       const result = work(groups);
-      const all = { Users: groups.rows("Users"), Groups: groups.rows("Groups"), Members: groups.rows("Members") };
+      const all = { Users: groups.rows("Users"), Groups: groups.rows("Groups"), Members: groups.rows("Members"), Stops: groups.rows("Stops") };
       const changes = Object.fromEntries(Object.keys(all).filter((t) => dirty.has(t)).map((t) => [t, all[t]]));
       if (Object.keys(changes).length) saveSheet(changes, all);
       return result;
@@ -512,12 +638,14 @@ var GeoGang = (() => {
   function sync(userId, body) {
     const groupId = groupIdIn(body);
     const data = readCached();
-    const groups = new Groups({ ...data, LastLocations: readPositions(groupId, peopleIn(data, groupId)) }, scriptCrypto, {
+    const { positions, arrivals } = readLive(groupId, peopleIn(data, groupId));
+    const groups = new Groups({ ...data, LastLocations: positions }, scriptCrypto, {
       ...quiet,
+      arrivalsChanged: writeReached,
       positionChanged: (id, who, position) => {
         writePosition(id, who, position, data.Members.find((m) => m.groupId === id && m.userId === who).shareUntil);
       }
-    });
+    }, Date.now, arrivals);
     const membership = groups.membership(userId, groupId);
     if (!membership) return { type: "removed" };
     if (membership.status === "pending") return { type: "pending", groupName: membership.groupName };
@@ -570,7 +698,7 @@ var GeoGang = (() => {
         const before = peopleIn(readCached(), groupId);
         change((groups) => groups.remove(userId, groupId, gone));
         const after = new Set(peopleIn(readCached(), groupId));
-        return forgetPositions(groupId, [.../* @__PURE__ */ new Set([...before, gone])].filter((id) => !after.has(id)));
+        return forgetPeople(groupId, [.../* @__PURE__ */ new Set([...before, gone])].filter((id) => !after.has(id)));
       }
       case "share": {
         const { hours } = body;
@@ -584,6 +712,16 @@ var GeoGang = (() => {
         change((groups) => groups.stopSharing(userId, groupId));
         return forgetPositions(groupId, [userId]);
       }
+      case "addStop": {
+        limit(20);
+        const name = text(body, "name", 40, "Name the stop, in 40 characters or fewer.");
+        const { lat, lng } = positionIn({ lat: body.lat, lng: body.lng, accuracy: 0 });
+        const radius = STOP_RADII.find((r) => r === body.radius);
+        if (!radius) throw new AppError(400, "Choose how close counts as reached.");
+        return change((groups) => groups.addStop(userId, groupIdIn(body), { name, lat, lng, radius }));
+      }
+      case "removeStop":
+        return change((groups) => groups.removeStop(userId, groupIdIn(body), text(body, "stopId", 36, "Stop not found.")));
       default:
         throw new AppError(404, "Unknown request.");
     }

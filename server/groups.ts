@@ -1,5 +1,6 @@
-import { FOREVER } from '../shared/constants.ts';
-import type { GroupState, GroupSummary, Invite, Me, Position } from '../shared/protocol.ts';
+import { ARRIVAL_LIFETIME_MS, FOREVER, MAX_STOPS } from '../shared/constants.ts';
+import { metersToPath } from '../shared/geo.ts';
+import type { GroupState, GroupSummary, Invite, Me, NewStop, Position } from '../shared/protocol.ts';
 import type { Row, Snapshot, TabName } from './tables.ts';
 
 const HOUR = 3_600_000;
@@ -28,11 +29,18 @@ export interface GroupEvents {
   groupChanged(groupId: string): void;
   positionChanged(groupId: string, userId: string, position: Position): void;
   memberRemoved(groupId: string, userId: string): void;
+  /** `reached` is everything this person has reached: stop id to time. */
+  arrivalsChanged(groupId: string, userId: string, reached: Reached): void;
 }
+export type Reached = Record<string, number>;
 
 type User = Row<'Users'>;
 type Group = Row<'Groups'>;
 type Membership = Row<'Members'>;
+type StopRow = Row<'Stops'>;
+
+// Positions further apart in time than this are not joined into one path.
+const PATH_GAP = 60_000;
 
 const SOON = 500;
 const LOCATIONS_EVERY = 30_000;
@@ -43,23 +51,30 @@ export class Groups {
   private readonly groups = new Map<string, Group>();
   private readonly members = new Map<string, Map<string, Membership>>();
   private readonly positions = new Map<string, Map<string, Position>>();
+  private readonly stops = new Map<string, Map<string, StopRow>>();
+  /** Group, then person. Kept in memory only, because it says where people have been. */
+  private readonly arrivals = new Map<string, Map<string, Reached>>();
 
   constructor(
     data: Snapshot, private readonly crypto: GroupCrypto, private readonly events: GroupEvents,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = Date.now, arrivals: { groupId: string; userId: string; reached: Reached }[] = [],
   ) {
     for (const user of data.Users) this.users.set(user.userId, user);
     for (const group of data.Groups) {
       this.groups.set(group.groupId, group);
       this.members.set(group.groupId, new Map());
       this.positions.set(group.groupId, new Map());
+      this.stops.set(group.groupId, new Map());
+      this.arrivals.set(group.groupId, new Map());
     }
+    for (const stop of data.Stops) this.stops.get(stop.groupId)?.set(stop.stopId, stop);
     for (const m of data.Members) {
       if (this.users.has(m.userId)) this.members.get(m.groupId)?.set(m.userId, m);
     }
     for (const { groupId, userId, ...position } of data.LastLocations) {
       if (this.members.get(groupId)?.has(userId)) this.positions.get(groupId)?.set(userId, position);
     }
+    for (const { groupId, userId, reached } of arrivals) this.arrivals.get(groupId)?.set(userId, reached);
   }
 
   rows(tab: TabName): Snapshot[TabName] {
@@ -67,6 +82,7 @@ export class Groups {
       case 'Users': return [...this.users.values()];
       case 'Groups': return [...this.groups.values()];
       case 'Members': return [...this.members.values()].flatMap((m) => [...m.values()]);
+      case 'Stops': return [...this.stops.values()].flatMap((s) => [...s.values()]);
       case 'LastLocations':
         return [...this.positions].flatMap(([groupId, byUser]) =>
           [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
@@ -108,6 +124,8 @@ export class Groups {
     this.groups.set(groupId, group);
     this.members.set(groupId, new Map([[userId, { groupId, userId, role: 'owner', status: 'active', shareUntil: 0 }]]));
     this.positions.set(groupId, new Map());
+    this.stops.set(groupId, new Map());
+    this.arrivals.set(groupId, new Map());
     this.events.dirty('Members', SOON);
     return this.newCode(userId, groupId);
   }
@@ -163,10 +181,14 @@ export class Groups {
       this.groups.delete(groupId);
       this.members.delete(groupId);
       this.positions.delete(groupId);
+      if (this.stops.get(groupId)?.size) this.events.dirty('Stops', 0);
+      this.stops.delete(groupId);
+      this.arrivals.delete(groupId);
       this.events.dirty('Groups', 0);
     } else {
       all.delete(userId);
       this.positions.get(groupId)!.delete(userId);
+      this.arrivals.get(groupId)!.delete(userId);
     }
     this.events.dirty('Members', 0);
     this.events.dirty('LastLocations', 0);
@@ -189,14 +211,41 @@ export class Groups {
   updatePosition(userId: string, groupId: string, at: Omit<Position, 'updatedAt'>): boolean {
     const member = this.members.get(groupId)?.get(userId);
     if (!member || member.status !== 'active' || member.shareUntil <= this.now()) return false;
+    const previous = this.positions.get(groupId)!.get(userId);
     const position: Position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now() };
     this.positions.get(groupId)!.set(userId, position);
     this.events.dirty('LastLocations', LOCATIONS_EVERY);
     this.events.positionChanged(groupId, userId, position);
+    this.checkStops(groupId, userId, previous, position);
     return true;
   }
 
-  /** Ends expired shares and deletes positions older than a day. */
+  /** Any member can add a stop for the whole group. */
+  addStop(userId: string, groupId: string, { name, lat, lng, radius }: NewStop): { stopId: string } {
+    this.activeMember(userId, groupId);
+    const stops = this.stops.get(groupId)!;
+    if (stops.size >= MAX_STOPS) throw new AppError(409, `A group can have ${MAX_STOPS} stops. Remove one first.`);
+    const stopId = this.crypto.id();
+    stops.set(stopId, { stopId, groupId, name, lat, lng, radius, createdBy: userId, createdAt: this.now() });
+    this.events.dirty('Stops', SOON);
+    this.events.groupChanged(groupId);
+    return { stopId };
+  }
+
+  removeStop(userId: string, groupId: string, stopId: string): void {
+    const member = this.activeMember(userId, groupId);
+    const stop = this.stops.get(groupId)!.get(stopId);
+    if (!stop) return;
+    if (stop.createdBy !== userId && member.role !== 'owner') {
+      throw new AppError(403, 'Only the person who added this stop, or the group owner, can remove it.');
+    }
+    this.stops.get(groupId)!.delete(stopId);
+    for (const reached of this.arrivals.get(groupId)!.values()) delete reached[stopId];
+    this.events.dirty('Stops', SOON);
+    this.events.groupChanged(groupId);
+  }
+
+  /** Ends expired shares, and deletes positions older than a day and arrivals older than six hours. */
   sweep(): void {
     const now = this.now();
     for (const [groupId, all] of this.members) {
@@ -210,6 +259,11 @@ export class Groups {
           positions.delete(userId);
           this.events.dirty('LastLocations', 0);
           changed = true;
+        }
+      }
+      for (const reached of this.arrivals.get(groupId)!.values()) {
+        for (const [stopId, at] of Object.entries(reached)) {
+          if (now - at > ARRIVAL_LIFETIME_MS) { delete reached[stopId]; changed = true; }
         }
       }
       if (changed) this.events.groupChanged(groupId);
@@ -237,11 +291,41 @@ export class Groups {
           position: sharing ? this.positions.get(groupId)!.get(m.userId) ?? null : null,
         };
       }),
+      stops: [...this.stops.get(groupId)!.values()].map((s) => ({
+        id: s.stopId, name: s.name, lat: s.lat, lng: s.lng, radius: s.radius, removable: owner || s.createdBy === userId,
+        arrivals: [...this.arrivals.get(groupId)!]
+          .flatMap(([who, reached]) => {
+            const at = reached[s.stopId];
+            return at !== undefined && now - at <= ARRIVAL_LIFETIME_MS && this.members.get(groupId)!.has(who) ? [{ userId: who, at }] : [];
+          })
+          .sort((a, b) => a.at - b.at),
+      })),
       pending: owner ? all.filter((m) => m.status === 'pending').map((m) => {
         const user = this.users.get(m.userId)!;
         return { id: m.userId, name: user.name, email: user.email };
       }) : [],
     };
+  }
+
+  /** Records each stop the first time this person comes within its radius. */
+  private checkStops(groupId: string, userId: string, previous: Position | undefined, position: Position): void {
+    const reached = this.arrivals.get(groupId)!.get(userId) ?? {};
+    let news = false;
+    for (const stop of this.stops.get(groupId)!.values()) {
+      const at = reached[stop.stopId];
+      if (at !== undefined && position.updatedAt - at <= ARRIVAL_LIFETIME_MS) continue;
+      // A vague position could be anywhere in its circle, so it can't prove an arrival.
+      const precise = (p: Position) => p.accuracy <= Math.max(100, stop.radius);
+      if (!precise(position)) continue;
+      // Joining the last two positions catches someone who drove past between updates.
+      const joined = previous && precise(previous) && previous.updatedAt >= stop.createdAt && position.updatedAt - previous.updatedAt <= PATH_GAP;
+      if (metersToPath(stop, joined ? previous : position, position) > stop.radius) continue;
+      reached[stop.stopId] = position.updatedAt;
+      news = true;
+    }
+    if (!news) return;
+    this.arrivals.get(groupId)!.set(userId, reached);
+    this.events.arrivalsChanged(groupId, userId, reached);
   }
 
   private endSharing(member: Membership): void {

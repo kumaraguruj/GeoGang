@@ -62,5 +62,7 @@ export const api: typeof serverApi = {
   approve: (groupId, userId) => change('approve', { groupId, userId }),
   remove: (groupId, userId) => change('remove', { groupId, userId }),
   startSharing: (groupId, hours) => change('share', { groupId, hours }),
+  addStop: (groupId, stop) => change('addStop', { groupId, ...stop }),
+  removeStop: (groupId, stopId) => change('removeStop', { groupId, stopId }),
   stopSharing: (groupId) => change('stop', { groupId }),
 };

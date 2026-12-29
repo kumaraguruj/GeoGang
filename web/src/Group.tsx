@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { FOREVER, LIVE_WINDOW_MS, type AppConfig, type GroupState, type Invite, type Member } from '../../shared/protocol.ts';
+import { metersBetween, type Point } from '../../shared/geo.ts';
 import { api, messageOf } from './api.ts';
-import { agoText, colorsFor, distanceText, initialOf, metersBetween, STALE_COLOR, YOU_COLOR } from './format.ts';
+import { agoText, colorsFor, distanceText, initialOf, STALE_COLOR, YOU_COLOR } from './format.ts';
 import { InviteCard } from './InviteCard.tsx';
 import { MapView, type Pin } from './MapView.tsx';
+import { AddStop, FlagIcon, StopList, type Radius } from './Stops.tsx';
+import { useArrivalAlerts } from './useArrivalAlerts.ts';
 import { useGroup } from './useGroup.ts';
 import { useLocationSender } from './useLocationSender.ts';
 
@@ -97,9 +100,15 @@ interface LiveProps {
 }
 
 function LiveMap({ group, online, clockOffset, config, problem, back, askToShare, stopped }: LiveProps) {
+  const [tab, setTab] = useState<'people' | 'stops'>('people');
+  const [open, setOpen] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [radius, setRadius] = useState<Radius>(100);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showManage, setShowManage] = useState(false);
   const [error, setError] = useState('');
+  const centre = useRef<() => Point | null>(() => null);
+  const { alerts, dismiss } = useArrivalAlerts(group);
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 5_000);
@@ -108,12 +117,13 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
 
   const now = Date.now() + clockOffset;
   const you = group.members.find((m) => m.id === group.youId)!;
+  const nameOf = (id: string) => (id === you.id ? 'You' : group.members.find((m) => m.id === id)?.name ?? 'Someone');
   const age = (m: Member) => (m.position ? Math.max(0, now - m.position.updatedAt) : Infinity);
   const isLive = (m: Member) => age(m) < LIVE_WINDOW_MS;
   const colors = colorsFor(group.members.map((m) => m.id));
   const colorOf = (m: Member) => (!isLive(m) ? STALE_COLOR : m.id === you.id ? YOU_COLOR : colors.get(m.id)!);
-  const seen = (m: Member) => (!m.sharing ? 'Not sharing' : !m.position ? 'Finding location' : isLive(m) ? 'Live' : agoText(age(m)));
-  const distance = (m: Member) => (m.id !== you.id && m.position && you.position ? distanceText(metersBetween(you.position, m.position)) : '');
+  const seen = (m: Member) => (!m.sharing ? 'Not sharing' : !m.position ? 'Finding location' : isLive(m) ? 'Live' : `Last seen ${agoText(age(m)).toLowerCase()}`);
+  const distanceTo = (point: Point | null) => (point && you.position ? metersBetween(you.position, point) : null);
 
   const pins: Pin[] = group.members.flatMap((m) => (m.position ? [{
     id: m.id, name: m.id === you.id ? 'you' : m.name, initial: initialOf(m.name), color: colorOf(m), stale: !isLive(m), position: m.position,
@@ -126,56 +136,87 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
     stopped();
     api.stopSharing(group.id).catch((e: unknown) => setError(`Still sharing. ${messageOf(e)}`));
   };
+  const show = (next: typeof tab) => { setTab(next); setOpen(true); };
 
   return (
-    <main className="live">
-      <MapView styleUrl={config.mapStyleUrl} pins={pins} youId={you.id} selectedId={selectedId} onSelect={setSelectedId} />
+    <main className={`live${open ? '' : ' folded'}${adding ? ' adding' : ''}`}>
+      <MapView styleUrl={config.mapStyleUrl} pins={pins} stops={group.stops} youId={you.id} selectedId={selectedId}
+        onSelectPerson={(id) => { setSelectedId(id); if (!adding) setTab('people'); }}
+        onSelectStop={(id) => { setSelectedId(id); if (!adding) setTab('stops'); }}
+        placing={adding ? radius : null} centre={centre} />
       <header className="bar">
         <button className="icon" aria-label="Back to your groups" onClick={back}>
           <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
         <div>
           <h1>{group.name}</h1>
-          <p role="status">{online ? `${liveCount} of ${group.members.length} live` : 'Reconnecting…'}</p>
+          <p role="status" className={online && liveCount ? 'on' : ''}>{online ? `${liveCount} of ${group.members.length} live` : 'Reconnecting…'}</p>
         </div>
         <button className="soft" onClick={() => setShowManage(true)}>
           {group.owner ? (group.pending.length ? `Approve ${group.pending.length}` : 'Invite') : 'Group'}
         </button>
       </header>
+      <div className="alerts" role="alert">
+        {alerts.map((alert) => (
+          <div key={alert.id}>
+            <FlagIcon />
+            <p><strong>{nameOf(alert.userId)} reached {alert.stopName}</strong><small>{agoText(Math.max(0, now - alert.at))}</small></p>
+            <button className="icon" aria-label="Dismiss" onClick={() => dismiss(alert.id)}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        ))}
+      </div>
       <section className="sheet">
-        {problem && (
-          <p className="error" role="alert">
-            {problem === 'denied' ? 'Location is blocked for this site, so the group can’t see you move. Allow it in your browser settings.' : 'Your phone can’t find its location right now. Still trying.'}
-          </p>
-        )}
-        {error && <p className="error" role="alert">{error}</p>}
-        {config.demo && <p className="demo">Demo: the other people are simulated. Nobody sees your location.</p>}
-        <ul className="people">
-          {people.map((m) => (
-            <li key={m.id}>
-              <button disabled={!m.position} aria-pressed={selectedId === m.id} onClick={() => setSelectedId(m.id)}>
-                <span className="avatar" style={{ background: colorOf(m) }}>
-                  {initialOf(m.name)}
-                  {m.photoUrl && <img src={m.photoUrl} alt="" referrerPolicy="no-referrer" onError={(e) => e.currentTarget.remove()} />}
-                </span>
-                <strong>{m.name}</strong>
-                <span className="seen">{seen(m)}</span>
-                <span className="distance">{distance(m)}</span>
-              </button>
-            </li>
-          ))}
-          {!people.length && <li className="empty">Only you so far. Invite someone to see them here.</li>}
-        </ul>
-        {you.sharing ? (
+        {adding ? <AddStop groupId={group.id} radius={radius} setRadius={setRadius} centre={() => centre.current()} done={() => { setAdding(false); show('stops'); }} /> : (
           <>
-            <p className="small">
-              {you.position ? `Accurate to about ${you.position.accuracy} m. ` : ''}
-              {group.shareUntil === FOREVER ? 'Sharing until you stop.' : `Sharing until ${new Date(group.shareUntil - clockOffset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}
-              {' '}Keep this page open.
-            </p>
-            <button className="dark" onClick={stop}>Stop sharing my location</button>
+            <button className="fold" aria-expanded={open} aria-label={open ? 'Hide the list' : 'Show the list'} onClick={() => setOpen(!open)}><span /></button>
+            <div className="tabs" role="group" aria-label="Show">
+              <button aria-pressed={tab === 'people'} onClick={() => show('people')}>People <span>{group.members.length}</span></button>
+              <button aria-pressed={tab === 'stops'} onClick={() => show('stops')}>Stops <span>{group.stops.length}</span></button>
+            </div>
+            <div className="scroller">
+              {tab === 'stops' ? (
+                <StopList group={group} nameOf={nameOf} distanceTo={distanceTo} selectedId={selectedId} onSelect={(s) => setSelectedId(s.id)}
+                  onAdd={() => { setSelectedId(null); setAdding(true); }} />
+              ) : (
+                <ul className="rows">
+                  {people.map((m) => {
+                    const distance = distanceTo(m.position);
+                    return (
+                      <li key={m.id}>
+                        <button disabled={!m.position} aria-pressed={selectedId === m.id} onClick={() => setSelectedId(m.id)}>
+                          <span className="avatar" style={{ background: colorOf(m) }}>
+                            {initialOf(m.name)}
+                            {m.photoUrl && <img src={m.photoUrl} alt="" referrerPolicy="no-referrer" onError={(e) => e.currentTarget.remove()} />}
+                          </span>
+                          <span className="lines"><strong>{m.name}</strong><small className={isLive(m) ? 'on' : ''}>{seen(m)}</small></span>
+                          {distance !== null && <span className="distance">{distanceText(distance)}</span>}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {!people.length && <li className="empty">Only you so far. Invite someone to see them here.</li>}
+                </ul>
+              )}
+            </div>
+            {problem && (
+              <p className="error" role="alert">
+                {problem === 'denied' ? 'Location is blocked for this site, so the group can’t see you move. Allow it in your browser settings.' : 'Your phone can’t find its location right now. Still trying.'}
+              </p>
+            )}
+            {error && <p className="error" role="alert">{error}</p>}
+            {you.sharing ? (
+              <div className="sharing">
+                <p className="small">
+                  {group.shareUntil === FOREVER ? 'Sharing until you stop' : `Sharing until ${new Date(group.shareUntil - clockOffset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
+                  {you.position ? `, accurate to ${you.position.accuracy} m` : ''}. Keep this page open.
+                </p>
+                <button className="dark" onClick={stop}>Stop sharing</button>
+              </div>
+            ) : <button className="primary" onClick={askToShare}>Share my location</button>}
           </>
-        ) : <button className="primary" onClick={askToShare}>Share my location</button>}
+        )}
       </section>
       {showManage && <Manage group={group} close={() => setShowManage(false)} />}
     </main>

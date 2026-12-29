@@ -7,3 +7,9 @@ export const SEND_INTERVAL_MS = 5_000;
 export const HEARTBEAT_MS = 30_000;
 /** Older than this, a position is shown as "last seen". */
 export const LIVE_WINDOW_MS = 75_000;
+
+/** How close counts as reaching a stop, in metres. */
+export const STOP_RADII = [50, 100, 250, 500] as const;
+export const MAX_STOPS = 20;
+/** Arrivals are forgotten after this long. */
+export const ARRIVAL_LIFETIME_MS = 6 * 3_600_000;
