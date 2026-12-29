@@ -86,6 +86,8 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
 ## Stops and arrival alerts
 
 - Any member can add a stop (20 per group). Whoever added it, or the group owner, can remove it.
+- Typing a stop's name suggests real places, from [Photon](https://photon.komoot.io)'s free public search. It allows reasonable
+  use and throttles heavy use; `PLACE_SEARCH_ORIGIN` in `shared/constants.ts` can point to your own copy.
 - Someone reaches a stop the first time they come within its radius: 50, 100, 250 or 500 m. The backend decides, so every
   phone agrees. It joins a person's last two positions, which catches driving past between updates, and ignores positions too
   vague to be sure.

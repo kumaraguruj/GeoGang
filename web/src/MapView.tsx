@@ -44,9 +44,11 @@ interface Props {
   placing: number | null;
   /** Lets the parent read the middle of the map. */
   centre: RefObject<() => Point | null>;
+  /** Lets the parent move the map to a place. */
+  goTo: RefObject<(point: Point) => void>;
 }
 
-export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre }: Props) {
+export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre, goTo }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const markers = useRef(new Map<string, { marker: Marker; button: HTMLButtonElement }>());
@@ -60,6 +62,8 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
     const middle = mapRef.current?.getCenter().wrap();
     return middle ? { lat: middle.lat, lng: middle.lng } : null;
   };
+  // A jump, not a flight: the place may be hundreds of kilometres away.
+  goTo.current = ({ lat, lng }) => mapRef.current?.jumpTo({ center: [lng, lat], zoom: 15 });
 
   const fitAll = () => {
     const map = mapRef.current;

@@ -13,3 +13,6 @@ export const STOP_RADII = [50, 100, 250, 500] as const;
 export const MAX_STOPS = 20;
 /** Arrivals are forgotten after this long. */
 export const ARRIVAL_LIFETIME_MS = 6 * 3_600_000;
+
+/** Place search made for search-as-you-type, on OpenStreetMap data. Free for reasonable use. */
+export const PLACE_SEARCH_ORIGIN = 'https://photon.komoot.io';

@@ -9,6 +9,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { OAuth2Client } from 'google-auth-library';
 import { z } from 'zod';
+import { PLACE_SEARCH_ORIGIN } from '../shared/constants.ts';
 import { createGroupBody, joinBody, shareBody, stopBody, type AppConfig, type Me } from '../shared/protocol.ts';
 import type { Config } from './config.ts';
 import { AppError, Groups } from './groups.ts';
@@ -69,7 +70,7 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
         scriptSrc: ["'self'", 'https://accounts.google.com/gsi/client'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/style'],
         frameSrc: ['https://accounts.google.com/gsi/'],
-        connectSrc: ["'self'", config.appOrigin.replace(/^http/, 'ws'), 'https://accounts.google.com/gsi/', tiles],
+        connectSrc: ["'self'", config.appOrigin.replace(/^http/, 'ws'), 'https://accounts.google.com/gsi/', tiles, PLACE_SEARCH_ORIGIN],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com', tiles],
         workerSrc: ["'self'", 'blob:'], fontSrc: ["'self'"],
       },

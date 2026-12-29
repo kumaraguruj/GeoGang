@@ -4,6 +4,7 @@ import type { Point } from '../../shared/geo.ts';
 import type { GroupState, Stop } from '../../shared/protocol.ts';
 import { api, messageOf } from './api.ts';
 import { distanceText } from './format.ts';
+import { PlaceField } from './PlaceField.tsx';
 
 export type Radius = (typeof STOP_RADII)[number];
 
@@ -58,9 +59,13 @@ export function StopList({ group, nameOf, distanceTo, selectedId, onSelect, onAd
   );
 }
 
-interface AddProps { groupId: string; radius: Radius; setRadius: (radius: Radius) => void; centre: () => Point | null; done: () => void }
+interface AddProps {
+  groupId: string; radius: Radius; setRadius: (radius: Radius) => void; done: () => void;
+  centre: () => Point | null; goTo: (point: Point) => void; distanceTo: (point: Point) => number | null;
+  searching: boolean; setSearching: (searching: boolean) => void;
+}
 
-export function AddStop({ groupId, radius, setRadius, centre, done }: AddProps) {
+export function AddStop({ groupId, radius, setRadius, done, centre, goTo, distanceTo, searching, setSearching }: AddProps) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -77,9 +82,10 @@ export function AddStop({ groupId, radius, setRadius, centre, done }: AddProps) 
   return (
     <form className="add-stop" onSubmit={save}>
       <h2>Add a stop</h2>
-      <p>Move the map until the flag is on the right place.</p>
-      <label htmlFor="stop-name">Name</label>
-      <input id="stop-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="Base camp" autoComplete="off" required />
+      <PlaceField value={name} onChange={setName} open={searching} setOpen={setSearching} near={centre}
+        onPick={(place) => { setName(place.title.slice(0, 40)); goTo(place); }}
+        distanceText={(place) => { const meters = distanceTo(place); return meters === null ? '' : distanceText(meters); }} />
+      <p className="hint">Move the map to fine-tune where the flag points.</p>
       <fieldset className="segments">
         <legend>Alert when someone is within</legend>
         {STOP_RADII.map((r) => (

@@ -103,11 +103,13 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
   const [tab, setTab] = useState<'people' | 'stops'>('people');
   const [open, setOpen] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [radius, setRadius] = useState<Radius>(100);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showManage, setShowManage] = useState(false);
   const [error, setError] = useState('');
   const centre = useRef<() => Point | null>(() => null);
+  const goTo = useRef<(point: Point) => void>(() => undefined);
   const { alerts, dismiss } = useArrivalAlerts(group);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -139,11 +141,11 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
   const show = (next: typeof tab) => { setTab(next); setOpen(true); };
 
   return (
-    <main className={`live${open ? '' : ' folded'}${adding ? ' adding' : ''}`}>
+    <main className={`live${open ? '' : ' folded'}${adding ? ' adding' : ''}${adding && searching ? ' searching' : ''}`}>
       <MapView styleUrl={config.mapStyleUrl} pins={pins} stops={group.stops} youId={you.id} selectedId={selectedId}
         onSelectPerson={(id) => { setSelectedId(id); if (!adding) setTab('people'); }}
         onSelectStop={(id) => { setSelectedId(id); if (!adding) setTab('stops'); }}
-        placing={adding ? radius : null} centre={centre} />
+        placing={adding ? radius : null} centre={centre} goTo={goTo} />
       <header className="bar">
         <button className="icon" aria-label="Back to your groups" onClick={back}>
           <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
@@ -168,7 +170,8 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
         ))}
       </div>
       <section className="sheet">
-        {adding ? <AddStop groupId={group.id} radius={radius} setRadius={setRadius} centre={() => centre.current()} done={() => { setAdding(false); show('stops'); }} /> : (
+        {adding ? <AddStop groupId={group.id} radius={radius} setRadius={setRadius} centre={() => centre.current()} goTo={(point) => goTo.current(point)}
+          distanceTo={distanceTo} searching={searching} setSearching={setSearching} done={() => { setAdding(false); setSearching(false); show('stops'); }} /> : (
           <>
             <button className="fold" aria-expanded={open} aria-label={open ? 'Hide the list' : 'Show the list'} onClick={() => setOpen(!open)}><span /></button>
             <div className="tabs" role="group" aria-label="Show">
