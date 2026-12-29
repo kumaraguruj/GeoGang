@@ -195,6 +195,7 @@ dialog::backdrop { background: rgb(20 22 43 / .5); }
 }
 @media (min-width: 800px) {
   body:has(.page) { background: var(--blue-soft); }
+  #root:has(.page) { display: flow-root; }
   .page { min-height: min(640px, 100% - 48px); margin-block: 24px; padding: 32px; border-radius: 28px; background: #fff; box-shadow: 0 10px 40px rgb(20 22 43 / .1); }
 }
 @media (hover: hover) {
