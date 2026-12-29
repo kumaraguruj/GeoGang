@@ -80,6 +80,7 @@ export function SignIn({ config, onSignedIn }: { config: AppConfig; onSignedIn: 
           {config.demo
             ? 'This is a demo. The other people are simulated, and nobody sees your name or location.'
             : 'We use your name, email and photo so the group knows who you are. Signing in doesn’t share your location.'}
+          {' '}<a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy policy</a>
         </p>
       </section>
     </main>
