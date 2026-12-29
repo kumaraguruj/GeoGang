@@ -338,7 +338,7 @@ var GeoGang = (() => {
     });
     const claims = response.getResponseCode() === 200 ? JSON.parse(response.getContentText()) : {};
     const issuer = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
-    if (true) {
+    if (claims.aud !== "674713422029-bs0vmhl3gtv25uj26n2dpd6tc67hbhck.apps.googleusercontent.com" || !issuer || !claims.sub || !claims.email || String(claims.email_verified) !== "true" || Number(claims.exp) * 1e3 <= Date.now()) {
       throw new AppError(401, "Google sign-in failed. Try again.");
     }
     return { id: `g:${claims.sub}`, name: (claims.name || claims.email).trim(), email: claims.email, photoUrl: (_a = claims.picture) != null ? _a : "" };
