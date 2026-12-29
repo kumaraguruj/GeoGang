@@ -80,7 +80,7 @@ legend { margin-bottom: 10px; }
 .pin.stale { opacity: .8; }
 .pin.selected { z-index: 2; }
 .pin.selected span { border-color: var(--ink); }
-.bar { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; z-index: 3; display: flex; align-items: center; gap: 8px; max-width: 480px; padding: 8px; border-radius: 18px; background: #fff; box-shadow: 0 4px 16px rgb(20 22 43 / .16); }
+.bar { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; z-index: 4; display: flex; align-items: center; gap: 8px; max-width: 480px; padding: 8px; border-radius: 18px; background: #fff; box-shadow: 0 4px 16px rgb(20 22 43 / .16); }
 .bar div { flex: 1; }
 .bar h1 { font-size: 18px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar p { font-size: 13px; }
