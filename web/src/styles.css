@@ -318,3 +318,12 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
   .alerts .calling p { flex: 1 0 100%; }
   .alerts .calling a { flex: 1; }
 }
+
+/* Alerts on a locked phone */
+.offer { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 4px 8px 16px; border-radius: 28px; background: var(--field); }
+.offer svg { flex: none; }
+.offer p { flex: 1; color: var(--ink); font-size: 15px; line-height: 1.25; }
+.offer .soft { flex: none; min-height: 44px; }
+.alerts-panel ol, .alerts-panel ul { display: grid; gap: 8px; margin: 0; padding-left: 22px; color: var(--muted); line-height: 1.4; }
+.alerts-panel li strong { color: var(--ink); }
+.alerts-panel summary { min-height: 44px; display: flex; align-items: center; color: var(--tint-ink); font-weight: 650; cursor: pointer; }

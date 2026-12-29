@@ -232,13 +232,14 @@ export class Groups {
     return true;
   }
 
-  /** Alerts the whole group. Also shares the sender's location, because an SOS without a place is little help. */
-  startSos(userId: string, groupId: string): void {
+  /** Alerts the whole group. Returns false for a repeat. Also shares the sender's location, because an SOS without a place is little help. */
+  startSos(userId: string, groupId: string): boolean {
     const member = this.activeMember(userId, groupId);
     const now = this.now();
     const all = this.sos.get(groupId)!;
     // A repeat, as when a phone retries on a bad signal, keeps the first time so that it doesn't ring twice.
-    if (now - (all.get(userId) ?? -Infinity) > SOS_LIFETIME_MS) {
+    const isNew = now - (all.get(userId) ?? -Infinity) > SOS_LIFETIME_MS;
+    if (isNew) {
       all.set(userId, now);
       this.events.dirty('SOS', 0);
     }
@@ -247,15 +248,17 @@ export class Groups {
       this.events.dirty('Members', 0);
     }
     this.events.groupChanged(groupId);
+    return isNew;
   }
 
   /** The sender ends an SOS. The owner can too, in case the sender's phone has died. */
-  endSos(actorId: string, groupId: string, userId: string): void {
+  endSos(actorId: string, groupId: string, userId: string): boolean {
     const actor = this.activeMember(actorId, groupId);
     if (actorId !== userId && actor.role !== 'owner') throw new AppError(403, 'Only the person who sent this SOS, or the group owner, can end it.');
-    if (!this.sos.get(groupId)!.delete(userId)) return;
+    if (!this.sos.get(groupId)!.delete(userId)) return false;
     this.events.dirty('SOS', 0);
     this.events.groupChanged(groupId);
+    return true;
   }
 
   /** Any member can add a stop for the whole group. */

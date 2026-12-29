@@ -10,7 +10,7 @@ export async function bundle(googleClientId) {
     bundle: true,
     format: 'iife',
     globalName: 'GeoGang',
-    target: 'es2019',
+    target: 'es2020',
     charset: 'ascii',
     define: { GOOGLE_CLIENT_ID: JSON.stringify(googleClientId) },
     banner: { js: '// Built from gas/ by "npm run build:gas". Edit the source, not this file.' },

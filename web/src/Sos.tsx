@@ -17,6 +17,7 @@ export function useSos(group: GroupState | null) {
   const [sending, setSending] = useState(false);
   const [trouble, setTrouble] = useState('');
   const groupId = group?.id;
+  const hereRef = useRef<PositionMessage | null>(null);
   const active = (group?.members.find((m) => m.id === group.youId)?.sosAt ?? 0) > 0;
 
   useEffect(() => {
@@ -25,7 +26,7 @@ export function useSos(group: GroupState | null) {
     let timer: ReturnType<typeof setTimeout>;
     const attempt = async () => {
       try {
-        await api.startSos(groupId);
+        await api.startSos(groupId, hereRef.current);
         if (!stopped) { setSending(false); setTrouble(''); }
       } catch (error) {
         if (stopped) return;
@@ -39,6 +40,8 @@ export function useSos(group: GroupState | null) {
   }, [sending, groupId]);
 
   return {
+    /** Kept up to date by the screen that watches the location, so each attempt sends the newest. */
+    here: hereRef,
     open, active, sending, trouble,
     show: useCallback(() => setOpen(true), []),
     close: useCallback(() => setOpen(false), []),
@@ -63,6 +66,13 @@ export function SosPanel({ group, sos, here: watched, problem }: PanelProps) {
   const here = watched ?? you.position;
   useEffect(() => { dialog.current?.showModal(); }, []);
 
+  const others = group.members.filter((m) => m.id !== group.youId);
+  const missing = others.filter((m) => !m.alerts);
+  const closed = !others.length ? <strong>Nobody else is in this group, so call or text.</strong>
+    : missing.length === others.length ? <><strong>Nobody is alerted while GeoGang is closed on their phone,</strong> so call or text as well.</>
+    : missing.length ? <>Phones with alerts on ring even when locked. <strong>These people don’t have alerts on: {missing.map((m) => m.name).join(', ')}.</strong> Call or text them.</>
+    : <>Their phones ring even when locked, if they have signal. Call or text as well.</>;
+
   const place = here ? ` I am here, to within ${Math.round(here.accuracy)} m: https://maps.google.com/?q=${here.lat.toFixed(6)},${here.lng.toFixed(6)}` : '';
   const message = `SOS from ${you.name}. I need help.${place}`;
   const safe = () => {
@@ -79,13 +89,13 @@ export function SosPanel({ group, sos, here: watched, problem }: PanelProps) {
       </div>
       <a className="call" href={`tel:${EMERGENCY}`}><Icon name="phone" size={28} /><span><strong>Call {EMERGENCY}</strong><small>Police, fire and ambulance in India</small></span></a>
       {sos.active ? (
-        <p>Everyone who has this group open gets an alarm and can see where you are. <strong>Nobody is alerted while GeoGang is closed on their phone,</strong> so call or text as well.</p>
+        <p>Everyone who has this group open gets an alarm and can see where you are. {closed}</p>
       ) : (
         <button className="help" onClick={sos.sending ? sos.cancel : sos.send}>
           <Icon name="siren" size={28} />
           <span>
             <strong>{sos.sending ? 'Sending… tap to cancel' : 'Alert my group'}</strong>
-            <small>Sounds an alarm on phones that have this group open, and shares your location for 8 hours</small>
+            <small>Sounds an alarm on their phones, and shares your location for 8 hours</small>
           </span>
         </button>
       )}

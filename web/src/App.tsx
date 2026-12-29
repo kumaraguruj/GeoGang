@@ -4,6 +4,7 @@ import { api, ApiError, messageOf } from './api.ts';
 import { Group } from './Group.tsx';
 import { Home } from './Home.tsx';
 import { SignIn } from './SignIn.tsx';
+import { stopAlerts } from './useAlerts.ts';
 
 /** The path below the folder the app is served from: "/" normally, "/GeoGang/" on GitHub Pages. */
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -44,6 +45,6 @@ export function App() {
   if (route.groupId) return <Group key={route.groupId} groupId={route.groupId} config={config} back={() => go('/')} />;
   return (
     <Home key={route.joinCode} me={me} joinCode={route.joinCode} open={(id) => go(`/g/${id}`)}
-      onSignOut={() => { api.signOut().then(() => { setMe(null); go('/'); }, (e: unknown) => setError(messageOf(e))); }} />
+      onSignOut={() => { stopAlerts().catch(() => undefined).then(() => api.signOut()).then(() => { setMe(null); go('/'); }, (e: unknown) => setError(messageOf(e))); }} />
   );
 }

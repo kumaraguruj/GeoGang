@@ -23,6 +23,13 @@ function secret(): string {
 const encode = (bytes: number[] | string) => Utilities.base64EncodeWebSafe(bytes as string).replace(/=+$/, '');
 const sign = (purpose: string, text: string) => Utilities.computeHmacSha256Signature(`${purpose}:${text}`, secret());
 
+/** Apps Script has no random byte source, so stretch its random ids with the script's secret. */
+export function randomBytes(length: number): Uint8Array {
+  const bytes: number[] = [];
+  while (bytes.length < length) bytes.push(...sign('random', Utilities.getUuid() + Utilities.getUuid()));
+  return Uint8Array.from(bytes.slice(0, length), (b) => b & 255);
+}
+
 export const scriptCrypto: GroupCrypto = {
   id: () => Utilities.getUuid(),
   code: () => {

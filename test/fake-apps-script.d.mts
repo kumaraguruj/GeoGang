@@ -4,6 +4,10 @@ export class FakeAppsScript {
   cache: Map<string, { value: string }>;
   errors: unknown[];
   sheetReads: number;
+  slept: number;
+  properties: Map<string, string>;
+  pushes: { url: string; headers: Record<string, string>; body: Buffer }[];
+  pushStatus: Map<string, number>;
   post(body: object): { ok: boolean; status?: number; error?: string; data?: any };
   addPerson(credential: string, name: string, extra?: object): void;
 }

@@ -1,4 +1,4 @@
-import type { AppConfig, GroupSummary, Invite, Me, NewStop } from '../../shared/protocol.ts';
+import type { AlertSubscription, AppConfig, GroupSummary, Invite, Me, NewStop } from '../../shared/protocol.ts';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -37,10 +37,15 @@ export const api = {
   approve: (groupId: string, userId: string) => call<void>('POST', `${member(groupId, userId)}/approve`),
   remove: (groupId: string, userId: string) => call<void>('DELETE', member(groupId, userId)),
   startSharing: (groupId: string, hours: 1 | 8 | null) => call<void>('PUT', `/api/groups/${groupId}/share`, { hours }),
-  startSos: (groupId: string) => call<void>('POST', `/api/groups/${groupId}/sos`),
+  startSos: (groupId: string, _here?: { lat: number; lng: number; accuracy: number } | null) => call<void>('POST', `/api/groups/${groupId}/sos`),
   endSos: (groupId: string, userId: string) => call<void>('DELETE', `/api/groups/${groupId}/sos/${encodeURIComponent(userId)}`),
   addStop: (groupId: string, stop: NewStop) => call<{ stopId: string }>('POST', `/api/groups/${groupId}/stops`, stop),
   removeStop: (groupId: string, stopId: string) => call<void>('DELETE', `/api/groups/${groupId}/stops/${stopId}`),
+  // Only the Apps Script backend can alert closed phones, so there is no key here and the page doesn't offer it.
+  alertsKey: async (): Promise<string | null> => null,
+  alertsOn: async (_subscription: AlertSubscription): Promise<void> => undefined,
+  alertsOff: async (_endpoint: string): Promise<void> => undefined,
+  testAlert: async (_groupId: string, _endpoint: string): Promise<void> => undefined,
   stopSharing: (groupId: string) => call<void>('DELETE', `/api/groups/${groupId}/share`),
 };
 

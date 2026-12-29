@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { FOREVER, LIVE_WINDOW_MS, type AppConfig, type GroupState, type Invite, type Member } from '../../shared/protocol.ts';
 import { metersBetween, type Point } from '../../shared/geo.ts';
+import { AlertsOffer, AlertsPanel } from './Alerts.tsx';
+import { useAlerts, type AlertsControl } from './useAlerts.ts';
 import { api, messageOf } from './api.ts';
 import { agoText, colorsFor, distanceText, initialOf, SOS_COLOR, STALE_COLOR, YOU_COLOR } from './format.ts';
 import { InviteCard } from './InviteCard.tsx';
@@ -24,6 +26,16 @@ export function Group({ groupId, config, back }: { groupId: string; config: AppC
   const sos = useSos(group);
   const { calling, ringing, answer } = useAlarms(groupId, group);
   const { problem, here } = useLocationSender(sos.open || sos.sending, sharing, send);
+  sos.here.current = here;
+  const alerts = useAlerts();
+  useEffect(() => {
+    // Tells sw.js that this group is on screen, so an alert doesn't sound twice.
+    const answer = (event: MessageEvent) => { if (event.data === 'which-group') event.ports[0]?.postMessage(groupId); };
+    navigator.serviceWorker?.addEventListener('message', answer);
+    navigator.serviceWorker?.startMessages();
+    return () => navigator.serviceWorker?.removeEventListener('message', answer);
+  }, [groupId]);
+  const [showAlerts, setShowAlerts] = useState(false);
 
   if (view.status === 'loading') {
     return <main className="page"><button className="round back" aria-label="Back" onClick={back}><Icon name="back" /></button><p role="status">Opening the group…</p></main>;
@@ -50,10 +62,11 @@ export function Group({ groupId, config, back }: { groupId: string; config: AppC
   return (
     <>
       {!sharing && !skipped && !calling.length ? <ShareChoice group={ready} sos={sos} skip={() => setSkipped(true)} /> : (
-        <LiveMap group={ready} online={online} clockOffset={clockOffset} config={config} problem={problem} sos={sos} calling={calling}
+        <LiveMap group={ready} online={online} clockOffset={clockOffset} config={config} problem={problem} sos={sos} calling={calling} alerts={alerts} openAlerts={() => setShowAlerts(true)}
           selectedId={focusId} setSelectedId={setFocusId}
           back={back} askToShare={() => setSkipped(false)} stopped={() => setSkipped(true)} />
       )}
+      {showAlerts && <AlertsPanel group={ready} alerts={alerts} close={() => setShowAlerts(false)} />}
       {sos.open && <SosPanel group={ready} sos={sos} here={here} problem={problem} />}
       {ringing && (
         <SosAlarm key={`${ringing.id}|${ringing.sosAt}`} person={ringing} you={ready.members.find((m) => m.id === ready.youId)!}
@@ -116,11 +129,11 @@ function ShareChoice({ group, sos, skip }: { group: GroupState; sos: SosControl;
 
 interface LiveProps {
   group: GroupState; online: boolean; clockOffset: number; config: AppConfig; problem: LocationProblem;
-  sos: SosControl; calling: Member[]; selectedId: string | null; setSelectedId: (id: string | null) => void;
+  sos: SosControl; calling: Member[]; alerts: AlertsControl; openAlerts: () => void; selectedId: string | null; setSelectedId: (id: string | null) => void;
   back: () => void; askToShare: () => void; stopped: () => void;
 }
 
-function LiveMap({ group, online, clockOffset, config, problem, sos, calling, selectedId, setSelectedId, back, askToShare, stopped }: LiveProps) {
+function LiveMap({ group, online, clockOffset, config, problem, sos, calling, alerts, openAlerts, selectedId, setSelectedId, back, askToShare, stopped }: LiveProps) {
   const [tab, setTab] = useState<'people' | 'stops'>('people');
   const sheetRef = useRef<HTMLElement>(null);
   const { snap, setSnap, size, handle } = useSheet(sheetRef);
@@ -131,7 +144,7 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, se
   const [error, setError] = useState('');
   const centre = useRef<() => Point | null>(() => null);
   const goTo = useRef<(point: Point) => void>(() => undefined);
-  const { alerts, dismiss } = useArrivalAlerts(group);
+  const { alerts: arrivals, dismiss } = useArrivalAlerts(group);
   const [ending, setEnding] = useState<string | null>(null);
   const [safe, setSafe] = useState('');
   const wasCalling = useRef<Member[]>([]);
@@ -200,7 +213,7 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, se
           </div>
         ))}
         {safe && <div className="safe"><Icon name="people" /><p><strong>{safe} is safe</strong><small>The SOS has ended</small></p></div>}
-        {alerts.map((alert) => (
+        {arrivals.map((alert) => (
           <div key={alert.id}>
             <Icon name="flag" />
             <p><strong>{nameOf(alert.userId)} reached {alert.stopName}</strong><small>{agoText(Math.max(0, now - alert.at))}</small></p>
@@ -222,6 +235,8 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, se
                 <StopList group={group} nameOf={nameOf} distanceTo={distanceTo} selectedId={selectedId} onSelect={(s) => setSelectedId(s.id)}
                   onAdd={() => { setSelectedId(null); setAdding(true); }} />
               ) : (
+                <>
+                <AlertsOffer alerts={alerts} open={openAlerts} />
                 <ul className="rows">
                   {people.map((m) => {
                     const distance = distanceTo(m.position);
@@ -240,6 +255,7 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, se
                   })}
                   {!people.length && <li className="empty">Only you so far. Invite someone to see them here.</li>}
                 </ul>
+                </>
               )}
             </div>
             {problem && (
@@ -261,7 +277,7 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, se
           </>
         )}
       </section>
-      {showManage && <Manage group={group} close={() => setShowManage(false)} />}
+      {showManage && <Manage group={group} openAlerts={alerts.state === 'unsupported' ? null : openAlerts} close={() => setShowManage(false)} />}
       {ending && <EndSos group={group} userId={ending} name={nameOf(ending)} close={() => setEnding(null)} />}
     </main>
   );
@@ -284,7 +300,7 @@ function EndSos({ group, userId, name, close }: { group: GroupState; userId: str
   );
 }
 
-function Manage({ group, close }: { group: GroupState; close: () => void }) {
+function Manage({ group, openAlerts, close }: { group: GroupState; openAlerts: (() => void) | null; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -321,6 +337,7 @@ function Manage({ group, close }: { group: GroupState; close: () => void }) {
           <p className="small">A new code replaces the last one.</p>
         </>
       ))}
+      {openAlerts && <button className="soft" onClick={() => { dialog.current?.close(); openAlerts(); }}><Icon name="siren" size={20} />Alerts when locked</button>}
       {group.owner && others.length > 0 && (
         <>
           <h3>Members</h3>

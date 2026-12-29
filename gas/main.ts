@@ -1,6 +1,7 @@
 import { AppError, Groups, type GroupEvents } from '../server/groups.ts';
 import { STOP_RADII } from '../shared/constants.ts';
-import type { Position, ServerMessage } from '../shared/protocol.ts';
+import type { AlertMessage, Position, ServerMessage } from '../shared/protocol.ts';
+import { addPhone, alertPeople, alertsKey, peopleWithAlerts, removePhones } from './alerts.ts';
 import { newSession, readSession, scriptCrypto, verifyGoogle } from './auth.ts';
 import {
   forgetPeople, forgetPositions, readCached, readLive, readSheet, saveSheet, underLimit, withLock, writePosition, writeReached, type SheetData, type SheetTab,
@@ -40,14 +41,33 @@ function change<T>(work: (groups: Groups) => T): T {
 
 const peopleIn = (data: SheetData, groupId: string) => data.Members.filter((m) => m.groupId === groupId).map((m) => m.userId);
 
+/** Tells everyone else in the group, on phones where GeoGang is closed or locked. */
+function tellGroup(from: string, groupId: string, userId: string, about: Pick<AlertMessage, 'kind' | 'at' | 'stop' | 'lat' | 'lng'>): void {
+  const data = readCached();
+  const others = data.Members.filter((m) => m.groupId === groupId && m.status === 'active' && m.userId !== from).map((m) => m.userId);
+  alertPeople(others, {
+    ...about, groupId, userId,
+    groupName: data.Groups.find((g) => g.groupId === groupId)?.name ?? '',
+    person: data.Users.find((u) => u.userId === userId)?.name ?? 'Someone',
+  });
+}
+
 /** The one call phones repeat: hands in this phone's position and gets the group back. */
 function sync(userId: string, body: Body): ServerMessage {
   const groupId = groupIdIn(body);
   const data = readCached();
   const { positions, arrivals } = readLive(groupId, peopleIn(data, groupId));
+  const before = { ...arrivals.find((a) => a.userId === userId)?.reached };
+  const newlyReached: { stop: string; at: number }[] = [];
   const groups = new Groups({ ...data, LastLocations: positions }, scriptCrypto, {
     ...quiet,
-    arrivalsChanged: writeReached,
+    arrivalsChanged: (id, who, reached) => {
+      writeReached(id, who, reached);
+      for (const stop of data.Stops) {
+        const at = reached[stop.stopId];
+        if (stop.groupId === id && at !== undefined && at !== before[stop.stopId]) newlyReached.push({ stop: stop.name, at });
+      }
+    },
     positionChanged: (id, who, position) => {
       writePosition(id, who, position, data.Members.find((m) => m.groupId === id && m.userId === who)!.shareUntil);
     },
@@ -56,7 +76,11 @@ function sync(userId: string, body: Body): ServerMessage {
   if (!membership) return { type: 'removed' };
   if (membership.status === 'pending') return { type: 'pending', groupName: membership.groupName };
   if (body.position) groups.updatePosition(userId, groupId, positionIn(body.position));
-  return { type: 'state', now: Date.now(), group: groups.stateFor(userId, groupId) };
+  for (const reached of newlyReached) tellGroup(userId, groupId, userId, { kind: 'reached', ...reached });
+  const group = groups.stateFor(userId, groupId);
+  const able = peopleWithAlerts();
+  for (const member of group.members) member.alerts = able.has(member.id);
+  return { type: 'state', now: Date.now(), group };
 }
 
 function handle(body: Body): unknown {
@@ -115,8 +139,38 @@ function handle(body: Body): unknown {
       change((groups) => groups.stopSharing(userId, groupId));
       return forgetPositions(groupId, [userId]);
     }
-    case 'sos': limit(30); return change((groups) => groups.startSos(userId, groupIdIn(body)));
-    case 'endSos': return change((groups) => groups.endSos(userId, groupIdIn(body), userIdIn(body)));
+    case 'sos': {
+      limit(30);
+      const groupId = groupIdIn(body);
+      const position = body.position ? positionIn(body.position) : null;
+      const isNew = change((groups) => groups.startSos(userId, groupId));
+      if (position) sync(userId, { groupId, position });
+      if (!isNew) return null;
+      const last = readLive(groupId, [userId]).positions[0];
+      return tellGroup(userId, groupId, userId, { kind: 'sos', at: Date.now(), ...(last ? { lat: last.lat, lng: last.lng } : {}) });
+    }
+    case 'endSos': {
+      const [groupId, about] = [groupIdIn(body), userIdIn(body)];
+      if (change((groups) => groups.endSos(userId, groupId, about))) tellGroup(userId, groupId, about, { kind: 'safe', at: Date.now() });
+      return null;
+    }
+    case 'alertsKey': viewer(); return alertsKey();
+    case 'alertsOn':
+      limit(20);
+      viewer();
+      if (!addPhone(userId, body.subscription)) throw new AppError(400, 'This browser’s alerts aren’t supported.');
+      return null;
+    case 'alertsOff': return removePhones(userId, [text(body, 'endpoint', 1_000, 'Phone not found.')]);
+    case 'testAlert': {
+      limit(4);
+      const { me } = viewer();
+      const endpoint = text(body, 'endpoint', 1_000, 'Phone not found.');
+      // Time to lock the phone.
+      Utilities.sleep(8_000);
+      const sent = alertPeople([userId], { kind: 'test', groupId: groupIdIn(body), groupName: '', userId, person: me.name, at: Date.now() }, endpoint);
+      if (!sent) throw new AppError(502, 'The test alert couldn’t be sent. Turn alerts off and on again.');
+      return null;
+    }
     case 'addStop': {
       limit(20);
       const name = text(body, 'name', 40, 'Name the stop, in 40 characters or fewer.');

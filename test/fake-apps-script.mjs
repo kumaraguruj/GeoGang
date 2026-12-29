@@ -9,6 +9,10 @@ export class FakeAppsScript {
   /** credential -> the claims Google would report */
   tokens = new Map();
   errors = [];
+  /** Every alert handed to a push service, and what the service answers for an address. */
+  pushes = [];
+  pushStatus = new Map();
+  slept = 0;
   sheetReads = 0;
   locked = false;
 
@@ -79,14 +83,23 @@ export class FakeAppsScript {
         releaseLock: () => { this.locked = false; },
       }) },
       PropertiesService: { getScriptProperties: () => ({
-        getProperty: (key) => this.properties.get(key) ?? null, setProperty: (key, value) => { this.properties.set(key, value); },
+        getProperty: (key) => this.properties.get(key) ?? null, setProperty: (key, value) => { if (value.length > 9_000) throw new Error('Property too long'); this.properties.set(key, value); },
+        getProperties: () => Object.fromEntries(this.properties), deleteProperty: (key) => { this.properties.delete(key); },
       }) },
       Utilities: {
         getUuid: () => randomUUID(),
+        sleep: (ms) => { this.slept += ms; if (this.locked) throw new Error('Slept while holding the lock'); },
         computeHmacSha256Signature: (value, key) => [...createHmac('sha256', key).update(value).digest()].map((b) => (b > 127 ? b - 256 : b)),
         base64EncodeWebSafe: (bytes) => Buffer.from(Array.from(bytes, (b) => b & 255)).toString('base64url').padEnd(44, '='),
       },
-      UrlFetchApp: { fetch: (_url, { payload }) => {
+      UrlFetchApp: { fetchAll: (requests) => {
+        if (this.locked) throw new Error('Called out while holding the lock');
+        return requests.map((request) => {
+          if (!request.payload.every((b) => Number.isInteger(b) && b >= -128 && b <= 127)) throw new Error('Payload must be signed bytes');
+          this.pushes.push({ ...request, body: Buffer.from(request.payload.map((b) => b & 255)) });
+          return { getResponseCode: () => this.pushStatus.get(request.url) ?? 201, getContentText: () => '' };
+        });
+      }, fetch: (_url, { payload }) => {
         const claims = this.tokens.get(payload.id_token);
         return { getResponseCode: () => (claims ? 200 : 400), getContentText: () => JSON.stringify(claims ?? { error: 'invalid_token' }) };
       } },

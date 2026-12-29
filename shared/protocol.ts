@@ -36,6 +36,8 @@ export interface Member {
   id: string; name: string; photoUrl: string; owner: boolean; sharing: boolean; position: Position | null;
   /** When this person sent an SOS that is still on, or 0. */
   sosAt: number;
+  /** Whether one of their phones rings while GeoGang is closed. Left out by servers that can't do that. */
+  alerts?: boolean;
 }
 export interface Stop {
   id: string; name: string; lat: number; lng: number; radius: number;
@@ -56,3 +58,12 @@ export type ServerMessage =
   | { type: 'position'; userId: string; position: Position }
   | { type: 'pending'; groupName: string }
   | { type: 'removed' };
+
+/** A phone's address for alerts, made by its browser. */
+export interface AlertSubscription { endpoint: string; p256dh: string; auth: string }
+/** What a phone is told while GeoGang is closed. web/public/sw.js reads this. */
+export interface AlertMessage {
+  kind: 'sos' | 'safe' | 'reached' | 'test';
+  groupId: string; groupName: string; userId: string; person: string; at: number;
+  stop?: string; lat?: number; lng?: number;
+}

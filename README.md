@@ -87,10 +87,22 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
 
 - The SOS button offers calling 112, alerting the group, and texting a map link by SMS. Change the number in `web/src/Sos.tsx`
   for groups outside India.
-- An alert sounds a repeating alarm on every phone that has the group open, until that person answers it. Phones where the
-  page is closed or locked get nothing until they open it. **It must never be the only way to call for help.**
+- An alert sounds a repeating alarm on every phone that has the group open, until that person answers it. Closed or locked
+  phones ring only if that person has turned on alerts (see below). **It must never be the only way to call for help.**
 - Sending keeps retrying on a bad signal. It also shares the sender's location for 8 hours.
 - The sender ends it with "I'm safe now". The owner can end it too. It ends by itself after 12 hours.
+
+## Alerts on locked phones
+
+Works with the Apps Script backend only; the Node server doesn't offer it.
+
+- Each person turns it on for their own phone, from the group. On iPhone the page must be added to the Home Screen first.
+- It uses Web Push. The script encrypts each message for the phone it is going to (`gas/push.ts`), so Google, Apple or Mozilla
+  deliver it without being able to read it. No Firebase project or keys are needed: the script makes its own on first use.
+- Phone addresses are kept in the script's private properties, not in the Sheet. A phone the push service reports as gone is dropped.
+- `web/public/sw.js` shows the notification and repeats it for about 50 seconds. It uses the phone's notification sound: a web
+  app can't play a siren while locked, or override silent mode.
+- To send from another copy of GeoGang, change `CONTACT` in `gas/alerts.ts`.
 
 ## Stops and arrival alerts
 
@@ -101,7 +113,7 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
   phone agrees. It joins a person's last two positions, which catches driving past between updates, and ignores positions too
   vague to be sure.
 - Everyone with the group open gets a banner, a chime and, on Android, a vibration. Others see it when they next open the group.
-  There are no notifications while the page is closed.
+  Phones with alerts turned on get a notification.
 - Arrivals are kept in memory for 6 hours, so someone still at a stop after that is announced again. Restarting the Node
   server also clears them.
 
