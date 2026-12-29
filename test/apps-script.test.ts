@@ -1,0 +1,102 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { bundle } from '../gas/build.mjs';
+import { FakeAppsScript } from './fake-apps-script.mjs';
+
+const code = await bundle('test-client');
+let gas: FakeAppsScript;
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); gas = new FakeAppsScript(code); });
+afterEach(() => { vi.useRealTimers(); expect(gas.errors).toEqual([]); });
+
+function signIn(id: string, name: string) {
+  gas.addPerson(id, name);
+  const reply = gas.post({ action: 'signIn', credential: id });
+  const token = reply.data.token as string;
+  const call = (action: string, body: object = {}) => gas.post({ ...body, action, token });
+  const ok = (action: string, body: object = {}) => { const r = call(action, body); expect(r.error).toBeUndefined(); return r.data; };
+  return { id: reply.data.me.id as string, token, call, ok };
+}
+const at = (lat: number) => ({ lat, lng: 80.27, accuracy: 9.6 });
+
+test('two people in one group see each other, and stopping hides you', () => {
+  const [asha, ravi] = [signIn('1', 'Asha'), signIn('2', 'Ravi')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  expect(ravi.ok('join', { code: invite.toLowerCase() })).toEqual({ groupId });
+  asha.ok('share', { groupId, hours: 1 });
+  ravi.ok('share', { groupId, hours: null });
+  asha.ok('sync', { groupId, position: at(13.08) });
+  const seen = ravi.ok('sync', { groupId, position: at(13.09) });
+  expect(seen.type).toBe('state');
+  expect(seen.group.members.map((m: any) => [m.name, m.position.lat, m.position.accuracy])).toEqual([['Asha', 13.08, 10], ['Ravi', 13.09, 10]]);
+
+  asha.ok('stop', { groupId });
+  const after = ravi.ok('sync', { groupId }).group.members[0];
+  expect([after.sharing, after.position]).toEqual([false, null]);
+  expect([...gas.cache.keys()].filter((k) => k.startsWith('at:'))).toEqual([`at:${groupId}:${ravi.id}`]);
+  // Positions never reach the Sheet or its version history.
+  expect([...gas.sheets.keys()].sort()).toEqual(['Groups', 'Members', 'Users']);
+});
+
+test('approval is required before anything is visible, and removal ends it', () => {
+  const [asha, ravi, eve] = [signIn('1', 'Asha'), signIn('2', 'Ravi'), signIn('3', 'Eve')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: true });
+  ravi.ok('join', { code: invite });
+  expect(ravi.ok('sync', { groupId })).toEqual({ type: 'pending', groupName: 'Trek' });
+  expect(ravi.call('approve', { groupId, userId: ravi.id }).status).toBe(403);
+  expect(eve.ok('sync', { groupId })).toEqual({ type: 'removed' });
+  expect(asha.ok('sync', { groupId }).group.pending).toEqual([{ id: ravi.id, name: 'Ravi', email: '2@example.com' }]);
+  asha.ok('approve', { groupId, userId: ravi.id });
+  ravi.ok('share', { groupId, hours: 1 });
+  ravi.ok('sync', { groupId, position: at(1) });
+  asha.ok('remove', { groupId, userId: ravi.id });
+  expect(ravi.ok('sync', { groupId, position: at(2) })).toEqual({ type: 'removed' });
+  expect([...gas.cache.keys()].some((k) => k.startsWith('at:'))).toBe(false);
+  asha.ok('remove', { groupId, userId: asha.id });
+  expect(asha.ok('groups')).toEqual([]);
+});
+
+test('rejects tokens for other apps, unverified email, and altered or old sessions', () => {
+  gas.addPerson('a', 'A', { aud: 'another-app' });
+  gas.addPerson('b', 'B', { email_verified: 'false' });
+  gas.addPerson('c', 'C', { iss: 'https://evil.example' });
+  for (const credential of ['a', 'b', 'c', 'unknown']) expect(gas.post({ action: 'signIn', credential }).status).toBe(401);
+  const asha = signIn('1', 'Asha');
+  signIn('2', 'Ravi');
+  expect(asha.ok('me').name).toBe('Asha');
+  for (const token of [undefined, '', '|', asha.token.replace('100001', '100002'), asha.token.slice(0, -1), `${asha.token}x`]) {
+    expect(gas.post({ action: 'me', token }).status).toBe(401);
+  }
+  vi.advanceTimersByTime(8 * 24 * 3_600_000);
+  expect(asha.call('me').status).toBe(401);
+});
+
+test('odd names survive the Sheet, and formulas never run', () => {
+  const people = ['=IMPORTXML("x")', '+91 98', '007', 'யாழினி', "'quoted", '-5'].map((name, i) => signIn(String(i), name));
+  vi.advanceTimersByTime(301_000);
+  expect(people.map((p) => p.ok('me').name)).toEqual(['=IMPORTXML("x")', '+91 98', '007', 'யாழினி', "'quoted", '-5']);
+  // The fake tabs start with 8 rows, so this also proves that they grow.
+  for (let i = 10; i < 22; i++) signIn(String(i), `P${i}`);
+  expect(signIn('30', 'Last').ok('me').name).toBe('Last');
+});
+
+test('repeated checks do not read the Sheet, and shares expire', () => {
+  const asha = signIn('1', 'Asha');
+  const { groupId } = asha.ok('create', { name: 'Trek', approvalRequired: true });
+  asha.ok('share', { groupId, hours: 1 });
+  const reads = gas.sheetReads;
+  for (let i = 0; i < 20; i++) asha.ok('sync', { groupId, position: at(i) });
+  expect(gas.sheetReads).toBe(reads);
+  vi.advanceTimersByTime(3_600_000);
+  const state = asha.ok('sync', { groupId, position: at(5) }).group;
+  expect([state.shareUntil, state.members[0].sharing, state.members[0].position]).toEqual([0, false, null]);
+});
+
+test('bad input is refused, and guessing codes is limited', () => {
+  const asha = signIn('1', 'Asha');
+  const { groupId } = asha.ok('create', { name: 'Trek', approvalRequired: true });
+  expect(asha.call('create', { name: 'x'.repeat(41) }).status).toBe(400);
+  expect(asha.call('share', { groupId, hours: 99 }).status).toBe(400);
+  expect(asha.call('sync', { groupId, position: { lat: 'x', lng: 0, accuracy: 1 } }).status).toBe(400);
+  expect(asha.call('nonsense').status).toBe(404);
+  const statuses = Array.from({ length: 11 }, () => asha.call('join', { code: 'ZZZZZZ' }).status);
+  expect(statuses.slice(-2)).toEqual([404, 429]);
+});

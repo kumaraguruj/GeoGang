@@ -21,6 +21,7 @@ export function InviteCard({ invite, groupName }: { invite: Invite; groupName: s
       <strong>{invite.code}</strong>
       <small>Works until {new Date(invite.expiresAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</small>
       <button className="dark" onClick={() => void share()}>Share invite link</button>
+      {import.meta.env.VITE_DEMO && <small>Demo only: friends who open this link see the sample group, not yours.</small>}
       <small role="status">{note}</small>
     </div>
   );

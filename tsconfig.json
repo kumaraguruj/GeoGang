@@ -1,10 +1,10 @@
 {
   "compilerOptions": {
     "target": "ES2023", "module": "ESNext", "moduleResolution": "bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node", "vite/client"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node", "vite/client", "google-apps-script"],
     "jsx": "react-jsx", "strict": true, "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true, "noUnusedParameters": true, "skipLibCheck": true,
     "allowImportingTsExtensions": true, "noEmit": true, "isolatedModules": true
   },
-  "include": ["server", "shared", "web/src", "test", "vite.config.ts", "vite.demo.config.ts"]
+  "include": ["gas/*.ts", "server", "shared", "web/src", "test", "vite.config.ts", "vite.pages.config.ts"]
 }

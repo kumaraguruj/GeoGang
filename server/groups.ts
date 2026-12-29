@@ -1,5 +1,5 @@
-import { createHmac, randomInt, randomUUID } from 'node:crypto';
-import { FOREVER, type GroupState, type GroupSummary, type Invite, type Me, type Position } from '../shared/protocol.ts';
+import { FOREVER } from '../shared/constants.ts';
+import type { GroupState, GroupSummary, Invite, Me, Position } from '../shared/protocol.ts';
 import type { Row, Snapshot, TabName } from './tables.ts';
 
 const HOUR = 3_600_000;
@@ -8,7 +8,16 @@ const POSITION_LIFETIME = 24 * HOUR;
 const MAX_MEMBERS = 50;
 const MAX_GROUPS_PER_USER = 20;
 // No 0/O, 1/I/L: people read these codes aloud.
-const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+/** Supplied by the platform, because Node and Apps Script have different crypto. */
+export interface GroupCrypto {
+  id(): string;
+  /** Six random characters of CODE_ALPHABET. */
+  code(): string;
+  /** Keyed hash, so the stored value doesn't reveal the code. */
+  hash(raw: string): string;
+}
 
 export class AppError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -36,7 +45,7 @@ export class Groups {
   private readonly positions = new Map<string, Map<string, Position>>();
 
   constructor(
-    data: Snapshot, private readonly secret: string, private readonly events: GroupEvents,
+    data: Snapshot, private readonly crypto: GroupCrypto, private readonly events: GroupEvents,
     private readonly now: () => number = Date.now,
   ) {
     for (const user of data.Users) this.users.set(user.userId, user);
@@ -92,7 +101,7 @@ export class Groups {
 
   create(userId: string, name: string, approvalRequired: boolean): Invite {
     this.assertRoomForGroup(userId);
-    const groupId = randomUUID();
+    const groupId = this.crypto.id();
     const group: Group = {
       groupId, name, ownerId: userId, codeHash: '', codeExpiresAt: 0, approvalRequired, createdAt: this.now(),
     };
@@ -107,9 +116,9 @@ export class Groups {
   newCode(userId: string, groupId: string): Invite {
     const group = this.ownedGroup(userId, groupId);
     let raw: string;
-    do raw = Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+    do raw = this.crypto.code();
     while (this.findByCode(raw));
-    group.codeHash = this.hash(raw);
+    group.codeHash = this.crypto.hash(raw);
     group.codeExpiresAt = this.now() + CODE_LIFETIME;
     this.events.dirty('Groups', SOON);
     return { groupId, code: `${raw.slice(0, 3)}-${raw.slice(3)}`, expiresAt: group.codeExpiresAt };
@@ -261,11 +270,7 @@ export class Groups {
   }
 
   private findByCode(raw: string): Group | undefined {
-    const hash = this.hash(raw);
+    const hash = this.crypto.hash(raw);
     return [...this.groups.values()].find((g) => g.codeHash === hash && g.codeExpiresAt > this.now());
-  }
-
-  private hash(raw: string): string {
-    return createHmac('sha256', this.secret).update(`invite:${raw}`).digest('base64url');
   }
 }

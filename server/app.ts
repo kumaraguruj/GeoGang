@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { createGroupBody, joinBody, shareBody, type AppConfig, type Me } from '../shared/protocol.ts';
 import type { Config } from './config.ts';
 import { AppError, Groups } from './groups.ts';
+import { nodeCrypto } from './node-crypto.ts';
 import { Realtime } from './realtime.ts';
 import type { Persistence } from './tables.ts';
 import { WriteBehind } from './write-behind.ts';
@@ -41,7 +42,7 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
   const app = Fastify({ logger, bodyLimit: 16_384, trustProxy: (_address, hop) => hop < config.trustProxyHops });
   const realtime = new Realtime();
   const data = await persistence.load();
-  const groups: Groups = new Groups(data, config.sessionSecret, {
+  const groups: Groups = new Groups(data, nodeCrypto(config.sessionSecret), {
     dirty: (tab, delay) => writer.mark(tab, delay),
     groupChanged: (id) => realtime.groupChanged(id),
     positionChanged: (id, userId, position) => realtime.positionChanged(id, userId, position),

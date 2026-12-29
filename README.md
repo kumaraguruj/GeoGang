@@ -5,8 +5,7 @@ Your group, live on one map.
 People sign in with Google, create or join a group, and choose to share their live location on one map.
 React + MapLibre in the browser, one Fastify + WebSocket process on the server, Google Sheets for storage.
 
-**[Open the demo](https://kumaraguruj.github.io/GeoGang/)**. It uses the real map and your real location, but the other
-people are simulated and nothing is sent to a GeoGang server.
+**[Open GeoGang](https://kumaraguruj.github.io/GeoGang/)**
 
 ## Try it now, without Google
 
@@ -48,14 +47,33 @@ with `APP_ORIGIN=https://your-domain`, `DEV_LOGIN=false` and usually `TRUST_PROX
 **Run exactly one instance.** Live state is in that process's memory; two instances would overwrite each other's Sheet
 data. That rules out serverless hosting and autoscaling above 1.
 
-### GitHub Pages is only the demo
+## GitHub Pages with Google Apps Script
 
-GitHub Pages serves static files, so it can't run the server that sign-in, live updates and the Sheet need.
-`npm run build:demo` builds the demo, which swaps `web/src/api.ts` and `web/src/useGroup.ts` for the simulated versions in
-`web/src/demo`. Every push to `main` runs the tests and redeploys it. The repo's *Settings > Pages > Source* must be
-*GitHub Actions*.
+GitHub Pages can't run a server, so the published page can use an Apps Script attached to a Google Sheet instead.
+It follows the same group rules (`server/groups.ts`). Phones check in every 10 seconds rather than staying connected.
 
-## How the Sheet is used
+Until `pages.config.json` is filled in, the page is a demo with simulated people.
+
+1. **Sign-in.** In https://console.cloud.google.com create a *Web application* OAuth client with the authorized JavaScript
+   origin `https://<you>.github.io`. Put its client ID in `pages.config.json`. A client ID is public, not a secret.
+   Publish the OAuth app, or only the test users you list can sign in.
+2. `npm run build:gas`
+3. **Sheet.** Create an empty Google Sheet, open *Extensions > Apps Script*, and paste in `apps-script/Code.js`. In *Project
+   Settings* turn on *Show "appsscript.json"* and paste that file too.
+4. Run `setup` once and approve access. The script can open only this Sheet, and calls Google to check sign-ins.
+5. *Deploy > New deployment > Web app*, run as *you*, access *Anyone*. Put the `/exec` address in `pages.config.json`.
+6. Commit and push. The page switches from the demo to the real app.
+
+After changing `gas/` or the client ID, rebuild, paste again, and use *Manage deployments > Edit > New version* so the address stays the same.
+
+- The Sheet holds users, groups and members. **Positions are never written to it**; they stay in a temporary cache for at
+  most 6 hours, and are deleted when you stop sharing or leave.
+- Hand edits to the Sheet are picked up within 5 minutes.
+- It's meant for a few small groups at a time. For more, use the server above.
+
+The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `main` runs the tests and republishes.
+
+## How the server uses the Sheet
 
 - It is read once, at start. After that the server's memory is the truth and changed tabs are rewritten whole.
 - **Stop the server before editing the Sheet by hand**, or your edit will be overwritten.

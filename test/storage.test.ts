@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { FOREVER } from '../shared/protocol.ts';
 import { Groups } from '../server/groups.ts';
+import { nodeCrypto } from '../server/node-crypto.ts';
 import { SheetsPersistence, type Request } from '../server/sheets.ts';
 import { MemoryPersistence, type Snapshot } from '../server/tables.ts';
 import { WriteBehind } from '../server/write-behind.ts';
@@ -104,7 +105,7 @@ test('a failed save is retried with the newest data', async () => {
 
 test('timed shares expire, open-ended ones do not, and old positions are deleted', () => {
   let now = 1_000_000;
-  const groups = new Groups({ Users: [], Groups: [], Members: [], LastLocations: [] }, 'secret',
+  const groups = new Groups({ Users: [], Groups: [], Members: [], LastLocations: [] }, nodeCrypto('secret'),
     { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {} }, () => now);
   for (const id of ['a', 'b']) groups.signIn({ id, name: id, email: '', photoUrl: '' });
   const { groupId, code } = groups.create('a', 'Trip', false);
