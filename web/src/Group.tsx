@@ -5,7 +5,10 @@ import { api, messageOf } from './api.ts';
 import { agoText, colorsFor, distanceText, initialOf, STALE_COLOR, YOU_COLOR } from './format.ts';
 import { InviteCard } from './InviteCard.tsx';
 import { MapView, type Pin } from './MapView.tsx';
-import { AddStop, FlagIcon, StopList, type Radius } from './Stops.tsx';
+import { Icon } from './Icon.tsx';
+import { Ridge } from './Ridge.tsx';
+import { AddStop, StopList, type Radius } from './Stops.tsx';
+import { useSheet } from './useSheet.ts';
 import { useArrivalAlerts } from './useArrivalAlerts.ts';
 import { useGroup } from './useGroup.ts';
 import { useLocationSender } from './useLocationSender.ts';
@@ -17,7 +20,7 @@ export function Group({ groupId, config, back }: { groupId: string; config: AppC
   const problem = useLocationSender(sharing, send);
 
   if (view.status === 'loading') {
-    return <main className="page"><button className="link back" onClick={back}>Back</button><p role="status">Opening the group…</p></main>;
+    return <main className="page"><button className="round back" aria-label="Back" onClick={back}><Icon name="back" /></button><p role="status">Opening the group…</p></main>;
   }
   if (view.status === 'removed') {
     return (
@@ -71,7 +74,8 @@ function ShareChoice({ group, skip }: { group: GroupState; skip: () => void }) {
 
   return (
     <main className="page">
-      <h1>Share your location with {group.name}?</h1>
+      <div className="banner"><Ridge seed={group.id} /><strong>{group.name}</strong></div>
+      <h1>Share your location?</h1>
       <p>
         {others === 0 ? 'Everyone who joins' : others === 1 ? '1 other person, and anyone who joins later,' : `${others} other people, and anyone who joins later,`} will
         see where you are while this group is open on your screen. Only your latest position is kept.
@@ -101,7 +105,8 @@ interface LiveProps {
 
 function LiveMap({ group, online, clockOffset, config, problem, back, askToShare, stopped }: LiveProps) {
   const [tab, setTab] = useState<'people' | 'stops'>('people');
-  const [open, setOpen] = useState(true);
+  const sheetRef = useRef<HTMLElement>(null);
+  const { snap, setSnap, size, handle } = useSheet(sheetRef);
   const [adding, setAdding] = useState(false);
   const [searching, setSearching] = useState(false);
   const [radius, setRadius] = useState<Radius>(100);
@@ -138,45 +143,42 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
     stopped();
     api.stopSharing(group.id).catch((e: unknown) => setError(`Still sharing. ${messageOf(e)}`));
   };
-  const show = (next: typeof tab) => { setTab(next); setOpen(true); };
+  const show = (next: typeof tab) => { setTab(next); if (snap === 'peek') setSnap('half'); };
 
   return (
-    <main className={`live${open ? '' : ' folded'}${adding ? ' adding' : ''}${adding && searching ? ' searching' : ''}`}>
+    <main data-snap={snap} className={`live${adding ? ' adding' : ''}${adding && searching ? ' searching' : ''}`}>
       <MapView styleUrl={config.mapStyleUrl} pins={pins} stops={group.stops} youId={you.id} selectedId={selectedId}
         onSelectPerson={(id) => { setSelectedId(id); if (!adding) setTab('people'); }}
         onSelectStop={(id) => { setSelectedId(id); if (!adding) setTab('stops'); }}
-        placing={adding ? radius : null} centre={centre} goTo={goTo} />
+        placing={adding ? radius : null} centre={centre} goTo={goTo} panel={size} />
       <header className="bar">
-        <button className="icon" aria-label="Back to your groups" onClick={back}>
-          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
-        </button>
-        <div>
+        <button className="round" aria-label="Back to your groups" onClick={back}><Icon name="back" /></button>
+        <div className="title">
           <h1>{group.name}</h1>
           <p role="status" className={online && liveCount ? 'on' : ''}>{online ? `${liveCount} of ${group.members.length} live` : 'Reconnecting…'}</p>
         </div>
-        <button className="soft" onClick={() => setShowManage(true)}>
+        <button className={group.pending.length ? 'pill hot' : 'pill'} onClick={() => setShowManage(true)}>
+          <Icon name={group.owner ? 'invite' : 'more'} size={20} />
           {group.owner ? (group.pending.length ? `Approve ${group.pending.length}` : 'Invite') : 'Group'}
         </button>
       </header>
       <div className="alerts" role="alert">
         {alerts.map((alert) => (
           <div key={alert.id}>
-            <FlagIcon />
+            <Icon name="flag" />
             <p><strong>{nameOf(alert.userId)} reached {alert.stopName}</strong><small>{agoText(Math.max(0, now - alert.at))}</small></p>
-            <button className="icon" aria-label="Dismiss" onClick={() => dismiss(alert.id)}>
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>
+            <button className="icon" aria-label="Dismiss" onClick={() => dismiss(alert.id)}><Icon name="close" size={20} /></button>
           </div>
         ))}
       </div>
-      <section className="sheet">
+      <section className="sheet" ref={sheetRef}>
         {adding ? <AddStop groupId={group.id} radius={radius} setRadius={setRadius} centre={() => centre.current()} goTo={(point) => goTo.current(point)}
           distanceTo={distanceTo} searching={searching} setSearching={setSearching} done={() => { setAdding(false); setSearching(false); show('stops'); }} /> : (
           <>
-            <button className="fold" aria-expanded={open} aria-label={open ? 'Hide the list' : 'Show the list'} onClick={() => setOpen(!open)}><span /></button>
+            <button className="fold" aria-expanded={snap !== 'peek'} aria-label={snap === 'peek' ? 'Show the list' : 'Hide the list'} {...handle}><span /></button>
             <div className="tabs" role="group" aria-label="Show">
-              <button aria-pressed={tab === 'people'} onClick={() => show('people')}>People <span>{group.members.length}</span></button>
-              <button aria-pressed={tab === 'stops'} onClick={() => show('stops')}>Stops <span>{group.stops.length}</span></button>
+              <button aria-pressed={tab === 'people'} onClick={() => show('people')}><Icon name="people" size={20} />People <span>{group.members.length}</span></button>
+              <button aria-pressed={tab === 'stops'} onClick={() => show('stops')}><Icon name="flag" size={20} />Stops <span>{group.stops.length}</span></button>
             </div>
             <div className="scroller">
               {tab === 'stops' ? (
@@ -215,9 +217,9 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
                   {group.shareUntil === FOREVER ? 'Sharing until you stop' : `Sharing until ${new Date(group.shareUntil - clockOffset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
                   {you.position ? `, accurate to ${you.position.accuracy} m` : ''}. Keep this page open.
                 </p>
-                <button className="dark" onClick={stop}>Stop sharing</button>
+                <button className="quiet" onClick={stop}>Stop sharing</button>
               </div>
-            ) : <button className="primary" onClick={askToShare}>Share my location</button>}
+            ) : <button className="primary" onClick={askToShare}><Icon name="locate" />Share my location</button>}
           </>
         )}
       </section>
@@ -241,7 +243,7 @@ function Manage({ group, close }: { group: GroupState; close: () => void }) {
 
   return (
     <dialog ref={dialog} onClose={close} aria-label={`Manage ${group.name}`}>
-      <div className="row between"><h2>{group.name}</h2><button className="link" onClick={() => dialog.current?.close()}>Close</button></div>
+      <div className="row between"><h2>{group.name}</h2><button className="round flat" aria-label="Close" onClick={() => dialog.current?.close()}><Icon name="close" /></button></div>
       {error && <p className="error" role="alert">{error}</p>}
       {group.pending.length > 0 && (
         <>

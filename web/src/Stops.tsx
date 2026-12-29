@@ -4,6 +4,7 @@ import type { Point } from '../../shared/geo.ts';
 import type { GroupState, Stop } from '../../shared/protocol.ts';
 import { api, messageOf } from './api.ts';
 import { distanceText } from './format.ts';
+import { Icon } from './Icon.tsx';
 import { PlaceField } from './PlaceField.tsx';
 
 export type Radius = (typeof STOP_RADII)[number];
@@ -35,7 +36,7 @@ export function StopList({ group, nameOf, distanceTo, selectedId, onSelect, onAd
           return (
             <li key={stop.id}>
               <button aria-pressed={selectedId === stop.id} onClick={() => onSelect(stop)}>
-                <span className={here.length ? 'badge done' : 'badge'}><FlagIcon /></span>
+                <span className={here.length ? 'badge done' : 'badge'}><Icon name="flag" size={20} /></span>
                 <span className="lines">
                   <strong>{stop.name}</strong>
                   <small>{here.length ? `Reached by ${here.join(', ')}` : 'Nobody has reached it yet'}</small>
@@ -53,7 +54,7 @@ export function StopList({ group, nameOf, distanceTo, selectedId, onSelect, onAd
         {!group.stops.length && <li className="empty">Add places on your route. Everyone gets an alert when someone reaches one.</li>}
       </ul>
       {group.stops.length < MAX_STOPS
-        ? <button className="soft wide" onClick={onAdd}>Add a stop</button>
+        ? <button className="soft wide" onClick={onAdd}><Icon name="add" size={20} />Add a stop</button>
         : <p className="small">That’s the most stops a group can have ({MAX_STOPS}). Remove one to add another.</p>}
     </>
   );
@@ -98,13 +99,5 @@ export function AddStop({ groupId, radius, setRadius, done, centre, goTo, distan
         <button className="primary grow-1" disabled={busy}>{busy ? 'Adding…' : 'Add stop'}</button>
       </div>
     </form>
-  );
-}
-
-export function FlagIcon() {
-  return (
-    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M6 21V4" /><path d="M6 4h12l-3 4.5L18 13H6" fill="currentColor" />
-    </svg>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AppConfig, Me } from '../../shared/protocol.ts';
 import { api, messageOf } from './api.ts';
 import { Logo } from './Logo.tsx';
+import { Climb } from './Ridge.tsx';
 
 interface GoogleId {
   initialize(options: { client_id: string; callback: (response: { credential: string }) => void }): void;
@@ -42,26 +43,18 @@ export function SignIn({ config, onSignedIn }: { config: AppConfig; onSignedIn: 
           api.signInGoogle(credential).then((me) => done.current(me), (e: unknown) => setError(messageOf(e)));
         },
       });
-      google.renderButton(slot.current, { theme: 'filled_black', size: 'large', shape: 'rectangular', text: 'signin_with', width: Math.min(340, slot.current.clientWidth) });
+      google.renderButton(slot.current, { theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'outline' : 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', width: Math.min(340, slot.current.clientWidth) });
     }, () => { if (live) setError('Google sign-in didn’t load. Check your connection or ad blocker, then reload.'); });
     return () => { live = false; };
   }, [config.googleClientId]);
 
   return (
     <main className="welcome">
-      <div className="brand"><Logo size={36} />GeoGang</div>
-      <svg aria-hidden="true" viewBox="0 -44 390 374" preserveAspectRatio="xMidYMid slice">
-        <g fill="none" stroke="#4C5AFF" strokeWidth="14" strokeLinecap="round">
-          <path d="M-500 90H150L900 390M110-100V410M-500 300H110L900 180" />
-        </g>
-        <path d="M290-100V410" stroke="#FFD45C" strokeWidth="14" />
-        {([[110, 96, 34, '#C2185B'], [290, 150, 38, '#7B2CBF'], [192, 230, 31, '#B24A00']] as const).map(([x, y, r, fill]) => (
-          <g key={x} fill={fill}><path d={`M${x} ${y + r + 20}l-16-26h32z`} /><circle cx={x} cy={y} r={r} stroke="#fff" strokeWidth="5" /></g>
-        ))}
-      </svg>
+      <Climb />
+      <div className="wordmark"><Logo size={40} />GeoGang</div>
       <section className="card">
         <h1>See where your group is</h1>
-        <p>Sign in, start a group and share the link. Everyone who joins and agrees to share shows up on one map.</p>
+        <p>Start a group, share the link, and follow each other live on one map.</p>
         {config.googleClientId && <div ref={slot} className="google" />}
         {config.devLogin && (
           <form onSubmit={(event) => {

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { GroupSummary, Invite, Me } from '../../shared/protocol.ts';
 import { api, messageOf } from './api.ts';
-import { colorsFor, initialOf } from './format.ts';
+import { Icon } from './Icon.tsx';
 import { Logo } from './Logo.tsx';
 import { InviteCard } from './InviteCard.tsx';
+import { Ridge } from './Ridge.tsx';
 
 interface Props { me: Me; joinCode: string; open: (groupId: string) => void; onSignOut: () => void }
 
@@ -26,8 +27,6 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
     try { open((await api.join(code)).groupId); } catch (e) { setError(messageOf(e)); setBusy(false); }
   };
 
-  const tints = colorsFor((groups ?? []).map((g) => g.id));
-
   if (creating) return <Create back={() => { setCreating(false); load(); }} open={open} />;
   return (
     <main className="page">
@@ -35,20 +34,22 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
         <span className="wordmark"><Logo size={34} pin="#2B3AF0" />GeoGang</span>
         <button className="link" onClick={onSignOut}>Sign out</button>
       </header>
-      <div><h1>Your groups</h1><p className="small account">Signed in as {me.email}</p></div>
-      {groups === null ? <p role="status">Loading…</p> : groups.length > 0 ? (
+      <h1>Hi {me.name.split(' ')[0]}</h1>
+      {groups === null ? <div role="status" aria-label="Loading your groups" className="groups"><span className="skeleton" /><span className="skeleton" /></div> : groups.length > 0 ? (
         <ul className="groups">
           {groups.map((group) => (
             <li key={group.id}>
               <button onClick={() => open(group.id)}>
-                <i aria-hidden="true" style={{ background: tints.get(group.id) }}>{initialOf(group.name)}</i>
-                <strong>{group.name}</strong>
-                <span>{group.pending ? 'Waiting for approval' : `${group.members} ${group.members === 1 ? 'person' : 'people'}`}</span>
+                <Ridge seed={group.id} />
+                <span className="lines">
+                  <strong>{group.name}</strong>
+                  <small>{group.pending ? 'Waiting for approval' : `${group.members} ${group.members === 1 ? 'person' : 'people'}`}</small>
+                </span>
               </button>
             </li>
           ))}
         </ul>
-      ) : <p>No groups yet. Create one, or join with a code from a friend.</p>}
+      ) : <p>You’re not in a group yet. Create one for your next trip, or join with a code from a friend.</p>}
       <form onSubmit={join}>
         <label htmlFor="code">Have a group code?</label>
         <div className="row">
@@ -58,7 +59,10 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
         </div>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary bottom" onClick={() => setCreating(true)}>Create a group</button>
+      <div className="bottom stack">
+        <button className="primary" onClick={() => setCreating(true)}><Icon name="add" />Create a group</button>
+        <p className="small account">Signed in as {me.email}</p>
+      </div>
     </main>
   );
 }
@@ -82,7 +86,7 @@ function Create({ back, open }: { back: () => void; open: (groupId: string) => v
   }
   return (
     <main className="page">
-      <button className="link back" onClick={back}>Back</button>
+      <button className="round back" aria-label="Back" onClick={back}><Icon name="back" /></button>
       <h1>Name your group</h1>
       <form className="grow" onSubmit={(event) => {
         event.preventDefault();

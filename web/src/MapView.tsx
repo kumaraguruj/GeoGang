@@ -2,11 +2,19 @@ import type { FeatureCollection } from 'geojson';
 import { LngLatBounds, Map as MapLibre, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import type { Point } from '../../shared/geo.ts';
 import type { Position, Stop } from '../../shared/protocol.ts';
 
+import { Icon } from './Icon.tsx';
+import { useDark } from './useDark.ts';
+
 setWorkerUrl(workerUrl);
+
+/** Must match the side-by-side rule in styles.css. */
+const sideBySide = matchMedia('(min-width: 800px), (min-width: 560px) and (max-height: 520px)');
+const onSideChange = (changed: () => void) => { sideBySide.addEventListener('change', changed); return () => sideBySide.removeEventListener('change', changed); };
+const useBeside = () => useSyncExternalStore(onSideChange, () => sideBySide.matches);
 
 export interface Pin { id: string; name: string; initial: string; color: string; stale: boolean; position: Position }
 
@@ -46,9 +54,16 @@ interface Props {
   centre: RefObject<() => Point | null>;
   /** Lets the parent move the map to a place. */
   goTo: RefObject<(point: Point) => void>;
+  /** The list panel's size, so the map can keep its middle clear of it. */
+  panel: { width: number; height: number };
 }
 
-export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre, goTo }: Props) {
+export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre, goTo, panel }: Props) {
+  const dark = useDark();
+  // The default map has a night version. A custom style is used as it is.
+  const style = dark ? styleUrl.replace(/\/styles\/liberty$/, '/styles/fiord') : styleUrl;
+  const beside = useBeside();
+  const lastView = useRef<{ center: [number, number]; zoom: number }>({ center: [78.9, 21.5], zoom: 3.5 });
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
   const markers = useRef(new Map<string, { marker: Marker; button: HTMLButtonElement }>());
@@ -70,23 +85,26 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
     if (!map || !(pins.length || stops.length)) return;
     const bounds = new LngLatBounds();
     // Clears the header and a pin's height, but leaves room on short screens.
-    const top = Math.min(140, map.getContainer().clientHeight * 0.4);
+    const free = map.getContainer().clientHeight - inset.bottom;
+    const top = Math.min(beside ? 90 : 150, free * 0.4);
     for (const { position } of pins) bounds.extend([position.lng, position.lat]);
     for (const stop of stops) bounds.extend([stop.lng, stop.lat]);
     const animate = fitted.current && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    map.fitBounds(bounds, { padding: { top, bottom: 50, left: 50, right: 50 }, maxZoom: 16, animate, maxDuration: 1_500 });
+    map.fitBounds(bounds, { padding: { top, bottom: Math.min(56, free * 0.2), left: 56, right: 72 }, maxZoom: 16, animate, maxDuration: 1_500 });
     fitted.current = true;
   };
 
   useEffect(() => {
     let map: MapLibre;
     try {
-      map = new MapLibre({ container: box.current!, style: styleUrl, center: [78.9, 21.5], zoom: 3.5, attributionControl: { compact: true } });
+      map = new MapLibre({ container: box.current!, style, ...lastView.current, attributionControl: { compact: true } });
     } catch {
       setProblem('This browser can’t draw the map. The list below still works.');
       return;
     }
     mapRef.current = map;
+    setLoaded(false);
+    map.on('moveend', () => { const { lng, lat } = map.getCenter(); lastView.current = { center: [lng, lat], zoom: map.getZoom() }; });
     const placed = [markers.current, stopMarkers.current];
     map.on('load', () => {
       map.addSource('stops', { type: 'geojson', data: circles([]) });
@@ -101,7 +119,11 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
     const resize = new ResizeObserver(() => map.resize());
     resize.observe(box.current!);
     return () => { resize.disconnect(); for (const kind of placed) kind.clear(); mapRef.current = null; map.remove(); };
-  }, [styleUrl]);
+  }, [style]);
+
+  // Keep the middle of the map in the part that nothing covers.
+  const inset = beside ? { left: panel.width + 12, bottom: 0 } : { left: 0, bottom: Math.min(panel.height, (box.current?.clientHeight ?? 0) * 0.62) };
+  useEffect(() => { mapRef.current?.setPadding({ top: 0, right: 0, ...inset }); }, [style, inset.left, inset.bottom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -189,7 +211,7 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
   }, [selectedId]);
 
   return (
-    <div className="map">
+    <div className="map" style={{ '--left': `${inset.left}px`, '--bottom': `${inset.bottom}px` } as CSSProperties}>
       <div ref={box} className="map-canvas" />
       {problem && <p className="map-note" role="status">{problem}</p>}
       {aiming && (
@@ -197,7 +219,12 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
           <svg width="44" height="54" viewBox="0 0 44 54"><path d="M22 53L14 40h16z" fill="#14162B" /><rect x="2" y="2" width="40" height="40" rx="12" fill="#FFD45C" stroke="#14162B" strokeWidth="3" /><path d="M15 33V12h15l-4 5.500 4 5.500H15" fill="#14162B" stroke="#14162B" strokeWidth="2.500" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </div>
       )}
-      {!aiming && (pins.length > 0 || stops.length > 0) && <button className="fit" onClick={fitAll}>Fit everyone</button>}
+      {!aiming && (
+        <div className="tools">
+          {you && <button className="round" aria-label="Go to my location" title="Go to my location" onClick={() => mapRef.current?.easeTo({ center: [you.lng, you.lat], zoom: 16 })}><Icon name="locate" /></button>}
+          {(pins.length > 0 || stops.length > 0) && <button className="round" aria-label="Fit everyone" title="Fit everyone" onClick={fitAll}><Icon name="fit" /></button>}
+        </div>
+      )}
     </div>
   );
 }
