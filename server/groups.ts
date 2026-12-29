@@ -1,0 +1,271 @@
+import { createHmac, randomInt, randomUUID } from 'node:crypto';
+import { FOREVER, type GroupState, type GroupSummary, type Invite, type Me, type Position } from '../shared/protocol.ts';
+import type { Row, Snapshot, TabName } from './tables.ts';
+
+const HOUR = 3_600_000;
+const CODE_LIFETIME = 24 * HOUR;
+const POSITION_LIFETIME = 24 * HOUR;
+const MAX_MEMBERS = 50;
+const MAX_GROUPS_PER_USER = 20;
+// No 0/O, 1/I/L: people read these codes aloud.
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+export class AppError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+export interface GroupEvents {
+  dirty(tab: TabName, delayMs: number): void;
+  groupChanged(groupId: string): void;
+  positionChanged(groupId: string, userId: string, position: Position): void;
+  memberRemoved(groupId: string, userId: string): void;
+}
+
+type User = Row<'Users'>;
+type Group = Row<'Groups'>;
+type Membership = Row<'Members'>;
+
+const SOON = 500;
+const LOCATIONS_EVERY = 30_000;
+
+/** All group rules. State lives in memory; the Sheet is its durable copy. */
+export class Groups {
+  private readonly users = new Map<string, User>();
+  private readonly groups = new Map<string, Group>();
+  private readonly members = new Map<string, Map<string, Membership>>();
+  private readonly positions = new Map<string, Map<string, Position>>();
+
+  constructor(
+    data: Snapshot, private readonly secret: string, private readonly events: GroupEvents,
+    private readonly now: () => number = Date.now,
+  ) {
+    for (const user of data.Users) this.users.set(user.userId, user);
+    for (const group of data.Groups) {
+      this.groups.set(group.groupId, group);
+      this.members.set(group.groupId, new Map());
+      this.positions.set(group.groupId, new Map());
+    }
+    for (const m of data.Members) {
+      if (this.users.has(m.userId)) this.members.get(m.groupId)?.set(m.userId, m);
+    }
+    for (const { groupId, userId, ...position } of data.LastLocations) {
+      if (this.members.get(groupId)?.has(userId)) this.positions.get(groupId)?.set(userId, position);
+    }
+  }
+
+  rows(tab: TabName): Snapshot[TabName] {
+    switch (tab) {
+      case 'Users': return [...this.users.values()];
+      case 'Groups': return [...this.groups.values()];
+      case 'Members': return [...this.members.values()].flatMap((m) => [...m.values()]);
+      case 'LastLocations':
+        return [...this.positions].flatMap(([groupId, byUser]) =>
+          [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
+    }
+  }
+
+  signIn(profile: Me): void {
+    const known = this.users.get(profile.id);
+    if (known && known.name === profile.name && known.email === profile.email && known.photoUrl === profile.photoUrl) return;
+    const { id, ...rest } = profile;
+    this.users.set(id, { userId: id, ...rest, createdAt: known?.createdAt ?? this.now() });
+    this.events.dirty('Users', SOON);
+  }
+
+  me(userId: string): Me | null {
+    const user = this.users.get(userId);
+    return user ? { id: user.userId, name: user.name, email: user.email, photoUrl: user.photoUrl } : null;
+  }
+
+  listFor(userId: string): GroupSummary[] {
+    return [...this.groups.values()].flatMap((group) => {
+      const all = this.members.get(group.groupId)!;
+      const mine = all.get(userId);
+      if (!mine) return [];
+      const pending = mine.status === 'pending';
+      return [{
+        id: group.groupId, name: group.name, owner: mine.role === 'owner', pending,
+        members: pending ? 0 : [...all.values()].filter((m) => m.status === 'active').length,
+      }];
+    });
+  }
+
+  create(userId: string, name: string, approvalRequired: boolean): Invite {
+    this.assertRoomForGroup(userId);
+    const groupId = randomUUID();
+    const group: Group = {
+      groupId, name, ownerId: userId, codeHash: '', codeExpiresAt: 0, approvalRequired, createdAt: this.now(),
+    };
+    this.groups.set(groupId, group);
+    this.members.set(groupId, new Map([[userId, { groupId, userId, role: 'owner', status: 'active', shareUntil: 0 }]]));
+    this.positions.set(groupId, new Map());
+    this.events.dirty('Members', SOON);
+    return this.newCode(userId, groupId);
+  }
+
+  /** Only a keyed hash is stored, so a new code replaces the old one. */
+  newCode(userId: string, groupId: string): Invite {
+    const group = this.ownedGroup(userId, groupId);
+    let raw: string;
+    do raw = Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+    while (this.findByCode(raw));
+    group.codeHash = this.hash(raw);
+    group.codeExpiresAt = this.now() + CODE_LIFETIME;
+    this.events.dirty('Groups', SOON);
+    return { groupId, code: `${raw.slice(0, 3)}-${raw.slice(3)}`, expiresAt: group.codeExpiresAt };
+  }
+
+  join(userId: string, code: string): { groupId: string } {
+    const group = this.findByCode(code.toUpperCase().replace(/[^0-9A-Z]/g, ''));
+    if (!group) throw new AppError(404, 'That code is wrong or has expired. Ask for a new one.');
+    const all = this.members.get(group.groupId)!;
+    if (!all.has(userId)) {
+      this.assertRoomForGroup(userId);
+      if (all.size >= MAX_MEMBERS) throw new AppError(409, `This group is full (${MAX_MEMBERS} people).`);
+      all.set(userId, {
+        groupId: group.groupId, userId, role: 'member', status: group.approvalRequired ? 'pending' : 'active', shareUntil: 0,
+      });
+      this.events.dirty('Members', SOON);
+      this.events.groupChanged(group.groupId);
+    }
+    return { groupId: group.groupId };
+  }
+
+  approve(ownerId: string, groupId: string, userId: string): void {
+    this.ownedGroup(ownerId, groupId);
+    const member = this.members.get(groupId)!.get(userId);
+    if (!member) throw new AppError(404, 'That person is no longer waiting.');
+    member.status = 'active';
+    this.events.dirty('Members', SOON);
+    this.events.groupChanged(groupId);
+  }
+
+  /** The owner can remove anyone; anyone can leave. When the owner leaves, the group is deleted. */
+  remove(actorId: string, groupId: string, userId: string): void {
+    const all = this.members.get(groupId);
+    const actor = all?.get(actorId);
+    if (!all || !actor) throw new AppError(404, 'Group not found.');
+    if (actorId !== userId && actor.role !== 'owner') throw new AppError(403, 'Only the group owner can do that.');
+    const target = all.get(userId);
+    if (!target) return;
+
+    const removed = target.role === 'owner' ? [...all.keys()] : [userId];
+    if (target.role === 'owner') {
+      this.groups.delete(groupId);
+      this.members.delete(groupId);
+      this.positions.delete(groupId);
+      this.events.dirty('Groups', 0);
+    } else {
+      all.delete(userId);
+      this.positions.get(groupId)!.delete(userId);
+    }
+    this.events.dirty('Members', 0);
+    this.events.dirty('LastLocations', 0);
+    for (const id of removed) this.events.memberRemoved(groupId, id);
+    if (this.groups.has(groupId)) this.events.groupChanged(groupId);
+  }
+
+  startSharing(userId: string, groupId: string, hours: number | null): void {
+    this.activeMember(userId, groupId).shareUntil = hours === null ? FOREVER : this.now() + hours * HOUR;
+    this.events.dirty('Members', SOON);
+    this.events.groupChanged(groupId);
+  }
+
+  stopSharing(userId: string, groupId: string): void {
+    this.endSharing(this.activeMember(userId, groupId));
+    this.events.groupChanged(groupId);
+  }
+
+  /** Returns false when the sender isn't sharing, so the position is dropped. */
+  updatePosition(userId: string, groupId: string, at: Omit<Position, 'updatedAt'>): boolean {
+    const member = this.members.get(groupId)?.get(userId);
+    if (!member || member.status !== 'active' || member.shareUntil <= this.now()) return false;
+    const position: Position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now() };
+    this.positions.get(groupId)!.set(userId, position);
+    this.events.dirty('LastLocations', LOCATIONS_EVERY);
+    this.events.positionChanged(groupId, userId, position);
+    return true;
+  }
+
+  /** Ends expired shares and deletes positions older than a day. */
+  sweep(): void {
+    const now = this.now();
+    for (const [groupId, all] of this.members) {
+      let changed = false;
+      for (const member of all.values()) {
+        if (member.shareUntil > 0 && member.shareUntil <= now) { this.endSharing(member); changed = true; }
+      }
+      const positions = this.positions.get(groupId)!;
+      for (const [userId, position] of positions) {
+        if (now - position.updatedAt > POSITION_LIFETIME) {
+          positions.delete(userId);
+          this.events.dirty('LastLocations', 0);
+          changed = true;
+        }
+      }
+      if (changed) this.events.groupChanged(groupId);
+    }
+  }
+
+  membership(userId: string, groupId: string): { status: Membership['status']; groupName: string } | null {
+    const member = this.members.get(groupId)?.get(userId);
+    return member ? { status: member.status, groupName: this.groups.get(groupId)!.name } : null;
+  }
+
+  stateFor(userId: string, groupId: string): GroupState {
+    const you = this.activeMember(userId, groupId);
+    const group = this.groups.get(groupId)!;
+    const now = this.now();
+    const all = [...this.members.get(groupId)!.values()];
+    const owner = you.role === 'owner';
+    return {
+      id: groupId, name: group.name, owner, youId: userId, shareUntil: you.shareUntil > now ? you.shareUntil : 0,
+      members: all.filter((m) => m.status === 'active').map((m) => {
+        const user = this.users.get(m.userId)!;
+        const sharing = m.shareUntil > now;
+        return {
+          id: m.userId, name: user.name, photoUrl: user.photoUrl, owner: m.role === 'owner', sharing,
+          position: sharing ? this.positions.get(groupId)!.get(m.userId) ?? null : null,
+        };
+      }),
+      pending: owner ? all.filter((m) => m.status === 'pending').map((m) => {
+        const user = this.users.get(m.userId)!;
+        return { id: m.userId, name: user.name, email: user.email };
+      }) : [],
+    };
+  }
+
+  private endSharing(member: Membership): void {
+    member.shareUntil = 0;
+    this.positions.get(member.groupId)!.delete(member.userId);
+    this.events.dirty('Members', 0);
+    this.events.dirty('LastLocations', 0);
+  }
+
+  private activeMember(userId: string, groupId: string): Membership {
+    const member = this.members.get(groupId)?.get(userId);
+    if (!member) throw new AppError(404, 'Group not found.');
+    if (member.status !== 'active') throw new AppError(403, 'The group owner has not approved you yet.');
+    return member;
+  }
+
+  private ownedGroup(userId: string, groupId: string): Group {
+    if (this.activeMember(userId, groupId).role !== 'owner') throw new AppError(403, 'Only the group owner can do that.');
+    return this.groups.get(groupId)!;
+  }
+
+  private assertRoomForGroup(userId: string): void {
+    if (this.listFor(userId).length >= MAX_GROUPS_PER_USER) {
+      throw new AppError(409, `You can be in ${MAX_GROUPS_PER_USER} groups. Leave one first.`);
+    }
+  }
+
+  private findByCode(raw: string): Group | undefined {
+    const hash = this.hash(raw);
+    return [...this.groups.values()].find((g) => g.codeHash === hash && g.codeExpiresAt > this.now());
+  }
+
+  private hash(raw: string): string {
+    return createHmac('sha256', this.secret).update(`invite:${raw}`).digest('base64url');
+  }
+}

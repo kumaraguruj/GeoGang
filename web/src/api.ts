@@ -1,0 +1,43 @@
+import type { AppConfig, GroupSummary, Invite, Me } from '../../shared/protocol.ts';
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+async function call<T>(method: string, url: string, body?: object): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    throw new ApiError(0, 'No connection. Check your internet and try again.');
+  }
+  if (response.status === 204) return undefined as T;
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = data && typeof data === 'object' && 'error' in data ? String(data.error) : 'Something went wrong. Try again.';
+    throw new ApiError(response.status, message);
+  }
+  return data as T;
+}
+
+const member = (groupId: string, userId: string) => `/api/groups/${groupId}/members/${encodeURIComponent(userId)}`;
+
+export const api = {
+  config: () => call<AppConfig>('GET', '/api/config'),
+  me: () => call<Me>('GET', '/api/me'),
+  signInGoogle: (credential: string) => call<Me>('POST', '/api/auth/google', { credential }),
+  signInDev: (name: string) => call<Me>('POST', '/api/auth/dev', { name }),
+  signOut: () => call<void>('POST', '/api/auth/logout'),
+  groups: () => call<GroupSummary[]>('GET', '/api/groups'),
+  createGroup: (name: string, approvalRequired: boolean) => call<Invite>('POST', '/api/groups', { name, approvalRequired }),
+  join: (code: string) => call<{ groupId: string }>('POST', '/api/groups/join', { code }),
+  newCode: (groupId: string) => call<Invite>('POST', `/api/groups/${groupId}/code`),
+  approve: (groupId: string, userId: string) => call<void>('POST', `${member(groupId, userId)}/approve`),
+  remove: (groupId: string, userId: string) => call<void>('DELETE', member(groupId, userId)),
+  startSharing: (groupId: string, hours: 1 | 8 | null) => call<void>('PUT', `/api/groups/${groupId}/share`, { hours }),
+  stopSharing: (groupId: string) => call<void>('DELETE', `/api/groups/${groupId}/share`),
+};
+
+export const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong. Try again.');
