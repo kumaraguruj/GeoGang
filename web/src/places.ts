@@ -9,10 +9,11 @@ interface Feature {
 
 export const MIN_SEARCH = 3;
 const MAX_RESULTS = 5;
+const FAR_METERS = 1_500_000;
 const cache = new Map<string, Place[]>();
 
 /** Turns search results into short, distinct suggestions. */
-export function toPlaces(features: Feature[]): Place[] {
+export function toPlaces(features: Feature[], near: Point | null = null): Place[] {
   const places: Place[] = [];
   for (const { geometry, properties: p } of features) {
     const title = p.name ?? [p.housenumber, p.street].filter(Boolean).join(' ');
@@ -24,7 +25,9 @@ export function toPlaces(features: Feature[]): Place[] {
     const parts = [kind && kind[0]!.toUpperCase() + kind.slice(1), p.city ?? p.county, p.state ?? p.country];
     places.push({ title, detail: [...new Set(parts)].filter((part) => part && part !== title).join(', '), lat, lng });
   }
-  return places.slice(0, MAX_RESULTS);
+  // A same-named village on another continent is only noise when there are matches closer by.
+  const closer = near ? places.filter((place) => metersBetween(near, place) < FAR_METERS) : [];
+  return (closer.length ? closer : places).slice(0, MAX_RESULTS);
 }
 
 export async function searchPlaces(text: string, near: Point | null, signal: AbortSignal): Promise<Place[]> {
@@ -39,7 +42,7 @@ export async function searchPlaces(text: string, near: Point | null, signal: Abo
   if (known) return known;
   const response = await fetch(`${PLACE_SEARCH_ORIGIN}/api/?${key}`, { signal, referrerPolicy: 'origin' });
   if (!response.ok) throw new Error(`Search answered ${response.status}`);
-  const places = toPlaces(((await response.json()) as { features?: Feature[] }).features ?? []);
+  const places = toPlaces(((await response.json()) as { features?: Feature[] }).features ?? [], near);
   cache.set(key, places);
   return places;
 }

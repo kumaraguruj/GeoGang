@@ -20,3 +20,11 @@ test('suggestions are short, distinct and limited', () => {
   ]);
   expect(places[1]).toMatchObject({ lat: 9.416, lng: 77.068 });
 });
+
+test('far-off namesakes show only when nothing is closer', () => {
+  const found = [at('Pambak', 45.6, 40.4), at('Pamba', 77.068, 9.416)];
+  const chennai = { lat: 13.1, lng: 80.3 };
+  expect(toPlaces(found, chennai).map((p) => p.title)).toEqual(['Pamba']);
+  expect(toPlaces(found.slice(0, 1), chennai).map((p) => p.title)).toEqual(['Pambak']);
+  expect(toPlaces(found)).toHaveLength(2);
+});
