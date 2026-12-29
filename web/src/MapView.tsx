@@ -16,7 +16,7 @@ const sideBySide = matchMedia('(min-width: 800px), (min-width: 560px) and (max-h
 const onSideChange = (changed: () => void) => { sideBySide.addEventListener('change', changed); return () => sideBySide.removeEventListener('change', changed); };
 const useBeside = () => useSyncExternalStore(onSideChange, () => sideBySide.matches);
 
-export interface Pin { id: string; name: string; initial: string; color: string; stale: boolean; position: Position }
+export interface Pin { id: string; name: string; initial: string; color: string; stale: boolean; sos: boolean; position: Position }
 
 interface Circle { lat: number; lng: number; meters: number }
 
@@ -144,9 +144,10 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
       const { button, marker } = entry;
       marker.setLngLat([pin.position.lng, pin.position.lat]);
       button.firstElementChild!.textContent = pin.initial;
-      button.ariaLabel = `Show ${pin.name}`;
+      button.ariaLabel = `Show ${pin.name}${pin.sos ? ', SOS' : ''}`;
       button.style.setProperty('--pin', pin.color);
       button.classList.toggle('stale', pin.stale);
+      button.classList.toggle('calling', pin.sos);
       button.classList.toggle('selected', pin.id === selectedId);
     }
     for (const [id, { marker }] of markers.current) {

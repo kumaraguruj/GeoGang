@@ -20,6 +20,7 @@
       <li><strong>Your location:</strong> only after you press "Share my location", and only while the group is open on your screen.</li>
       <li><strong>Your groups:</strong> their names, who is in them, and how long you chose to share.</li>
       <li><strong>Stops:</strong> places that members add to a group's map, and who added them. While you share your location, GeoGang also notes which stops you reach, and when.</li>
+      <li><strong>SOS:</strong> if you send one, that you sent it and when. It also shares your location with the group for 8 hours, or until you stop sharing.</li>
     </ul>
     <h2>Who can see it</h2>
     <ul>
@@ -32,7 +33,9 @@
     <ul>
       <li>Account, group and stop details are kept in a private Google Sheet until they are deleted.</li>
       <li>Only your latest location is kept, in temporary storage, for at most 6 hours. It is deleted when you stop sharing or leave the group.</li>
-      <li>The stops you have reached are kept in temporary storage for up to 6 hours, even if you stop sharing, and are deleted sooner if you leave the group. No other location history is stored.</li>
+      <li>The stops you have reached are kept in temporary storage for up to 6 hours, even if you stop sharing, and are deleted sooner if you leave the group.</li>
+      <li>A record that you sent an SOS is kept in the Google Sheet until it is ended, or for 12 hours. Google Sheets can keep earlier versions of the Sheet for longer.</li>
+      <li>No other location history is stored.</li>
       <li>Your browser remembers that you are signed in for up to 7 days, or until you sign out.</li>
     </ul>
     <h2>Other services</h2>

@@ -33,7 +33,7 @@ test('two people in one group see each other, and stopping hides you', () => {
   expect([after.sharing, after.position]).toEqual([false, null]);
   expect([...gas.cache.keys()].filter((k) => k.startsWith('at:'))).toEqual([`at:${groupId}:${ravi.id}`]);
   // Positions never reach the Sheet or its version history.
-  expect([...gas.sheets.keys()].sort()).toEqual(['Groups', 'Members', 'Stops', 'Users']);
+  expect([...gas.sheets.keys()].sort()).toEqual(['Groups', 'Members', 'SOS', 'Stops', 'Users']);
 });
 
 test('approval is required before anything is visible, and removal ends it', () => {
@@ -145,4 +145,43 @@ test('only whoever added a stop, or the owner, can remove it', () => {
   expect(mala.call('addStop', { groupId, name: 'x', lat: 1, lng: 2, radius: 50 }).status).toBe(409);
   asha.ok('remove', { groupId, userId: asha.id });
   expect([...gas.sheets.get('Stops')!.cells.keys()].every((key) => key.startsWith('1:'))).toBe(true);
+});
+
+test('an SOS reaches the group, shares the sender, and only the sender or owner can end it', () => {
+  const [asha, ravi, mani, eve] = [signIn('1', 'Asha'), signIn('2', 'Ravi'), signIn('3', 'Mani'), signIn('4', 'Eve')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  ravi.ok('join', { code: invite });
+  mani.ok('join', { code: invite });
+  const ravisSos = () => mani.ok('sync', { groupId }).group.members.find((m: any) => m.id === ravi.id).sosAt;
+  expect(ravisSos()).toBe(0);
+  expect(eve.call('sos', { groupId }).error).toBeDefined();
+
+  const sentAt = Date.now();
+  ravi.ok('sos', { groupId });
+  ravi.ok('sync', { groupId, position: at(9.41) });
+  const seen = mani.ok('sync', { groupId }).group.members.find((m: any) => m.id === ravi.id);
+  expect([seen.sosAt, seen.sharing, seen.position.lat]).toEqual([sentAt, true, 9.41]);
+
+  // A retry on a bad signal must not ring every phone again.
+  vi.advanceTimersByTime(60_000);
+  ravi.ok('sos', { groupId });
+  expect(ravisSos()).toBe(sentAt);
+
+  expect(mani.call('endSos', { groupId, userId: ravi.id }).status).toBe(403);
+  expect(ravisSos()).toBe(sentAt);
+  ravi.ok('endSos', { groupId, userId: ravi.id });
+  expect(ravisSos()).toBe(0);
+
+  ravi.ok('sos', { groupId });
+  asha.ok('endSos', { groupId, userId: ravi.id });
+  expect(ravisSos()).toBe(0);
+
+  ravi.ok('sos', { groupId });
+  vi.advanceTimersByTime(12 * 3_600_000 + 1_000);
+  expect(ravisSos()).toBe(0);
+  ravi.ok('sos', { groupId });
+  expect(ravisSos()).toBe(Date.now());
+  ravi.ok('remove', { groupId, userId: ravi.id });
+  ravi.ok('join', { code: invite });
+  expect(ravisSos()).toBe(0);
 });

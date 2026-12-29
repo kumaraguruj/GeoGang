@@ -4,7 +4,7 @@ import type { Row } from '../server/tables.ts';
 import type { Position } from '../shared/protocol.ts';
 
 /** What the Sheet holds. Positions and arrivals are deliberately absent: Sheets keeps version history, a cache doesn't. */
-export interface SheetData { Users: Row<'Users'>[]; Groups: Row<'Groups'>[]; Members: Row<'Members'>[]; Stops: Row<'Stops'>[] }
+export interface SheetData { Users: Row<'Users'>[]; Groups: Row<'Groups'>[]; Members: Row<'Members'>[]; Stops: Row<'Stops'>[]; SOS: Row<'SOS'>[] }
 export type SheetTab = keyof SheetData;
 type Cell = string | number | boolean;
 type Kind = 'text' | 'number' | 'decimal' | 'flag';
@@ -19,9 +19,10 @@ const COLUMNS: { [T in SheetTab]: { [C in keyof SheetData[T][number]]: Kind } } 
   Stops: {
     stopId: 'text', groupId: 'text', name: 'text', lat: 'decimal', lng: 'decimal', radius: 'number', createdBy: 'text', createdAt: 'number',
   },
+  SOS: { groupId: 'text', userId: 'text', startedAt: 'number' },
 };
 const TABS = Object.keys(COLUMNS) as SheetTab[];
-const DATA_KEY = 'sheet-data-2';
+const DATA_KEY = 'sheet-data-3';
 const DATA_SECONDS = 300;
 const MAX_CACHE_CHARS = 90_000;
 const MAX_CACHE_SECONDS = 21_600;

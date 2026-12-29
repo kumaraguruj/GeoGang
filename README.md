@@ -66,7 +66,7 @@ It follows the same group rules (`server/groups.ts`). Phones check in every 10 s
 
 After changing `gas/` or the client ID, rebuild, paste again, and use *Manage deployments > Edit > New version* so the address stays the same.
 
-- The Sheet holds users, groups, members and stops. **Positions and arrivals are never written to it**; positions stay in a temporary cache for at
+- The Sheet holds users, groups, members, stops and active SOS alerts. **Positions and arrivals are never written to it**; positions stay in a temporary cache for at
   most 6 hours, and are deleted when you stop sharing or leave.
 - Hand edits to the Sheet are picked up within 5 minutes.
 - It's meant for a few small groups at a time. For more, use the server above.
@@ -82,6 +82,15 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
 - `shareUntil` of 253402300799000 means "until I stop". Times are Unix milliseconds.
 - Google Sheets keeps version history, so old positions can remain there after the app deletes them. Restrict who can
   open the Sheet.
+
+## SOS
+
+- The SOS button offers calling 112, alerting the group, and texting a map link by SMS. Change the number in `web/src/Sos.tsx`
+  for groups outside India.
+- An alert sounds a repeating alarm on every phone that has the group open, until that person answers it. Phones where the
+  page is closed or locked get nothing until they open it. **It must never be the only way to call for help.**
+- Sending keeps retrying on a bad signal. It also shares the sender's location for 8 hours.
+- The sender ends it with "I'm safe now". The owner can end it too. It ends by itself after 12 hours.
 
 ## Stops and arrival alerts
 

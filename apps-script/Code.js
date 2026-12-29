@@ -34,6 +34,8 @@ var GeoGang = (() => {
   var STOP_RADII = [50, 100, 250, 500];
   var MAX_STOPS = 20;
   var ARRIVAL_LIFETIME_MS = 6 * 36e5;
+  var SOS_LIFETIME_MS = 12 * 36e5;
+  var SOS_SHARE_MS = 8 * 36e5;
 
   // shared/geo.ts
   var EARTH_METERS = 6371e3;
@@ -78,9 +80,11 @@ var GeoGang = (() => {
       __publicField(this, "members", /* @__PURE__ */ new Map());
       __publicField(this, "positions", /* @__PURE__ */ new Map());
       __publicField(this, "stops", /* @__PURE__ */ new Map());
+      /** Group, then person, to when they sent an SOS that is still on. */
+      __publicField(this, "sos", /* @__PURE__ */ new Map());
       /** Group, then person. Kept in memory only, because it says where people have been. */
       __publicField(this, "arrivals", /* @__PURE__ */ new Map());
-      var _a, _b, _c, _d, _e;
+      var _a, _b, _c, _d, _e, _f, _g;
       for (const user of data.Users) this.users.set(user.userId, user);
       for (const group of data.Groups) {
         this.groups.set(group.groupId, group);
@@ -88,6 +92,7 @@ var GeoGang = (() => {
         this.positions.set(group.groupId, /* @__PURE__ */ new Map());
         this.stops.set(group.groupId, /* @__PURE__ */ new Map());
         this.arrivals.set(group.groupId, /* @__PURE__ */ new Map());
+        this.sos.set(group.groupId, /* @__PURE__ */ new Map());
       }
       for (const stop of data.Stops) (_a = this.stops.get(stop.groupId)) == null ? void 0 : _a.set(stop.stopId, stop);
       for (const m of data.Members) {
@@ -96,7 +101,10 @@ var GeoGang = (() => {
       for (const { groupId, userId, ...position } of data.LastLocations) {
         if ((_c = this.members.get(groupId)) == null ? void 0 : _c.has(userId)) (_d = this.positions.get(groupId)) == null ? void 0 : _d.set(userId, position);
       }
-      for (const { groupId, userId, reached } of arrivals) (_e = this.arrivals.get(groupId)) == null ? void 0 : _e.set(userId, reached);
+      for (const { groupId, userId, startedAt } of data.SOS) {
+        if ((_e = this.members.get(groupId)) == null ? void 0 : _e.has(userId)) (_f = this.sos.get(groupId)) == null ? void 0 : _f.set(userId, startedAt);
+      }
+      for (const { groupId, userId, reached } of arrivals) (_g = this.arrivals.get(groupId)) == null ? void 0 : _g.set(userId, reached);
     }
     rows(tab) {
       switch (tab) {
@@ -108,6 +116,8 @@ var GeoGang = (() => {
           return [...this.members.values()].flatMap((m) => [...m.values()]);
         case "Stops":
           return [...this.stops.values()].flatMap((s) => [...s.values()]);
+        case "SOS":
+          return [...this.sos].flatMap(([groupId, byUser]) => [...byUser].map(([userId, startedAt]) => ({ groupId, userId, startedAt })));
         case "LastLocations":
           return [...this.positions].flatMap(([groupId, byUser]) => [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
       }
@@ -156,6 +166,7 @@ var GeoGang = (() => {
       this.positions.set(groupId, /* @__PURE__ */ new Map());
       this.stops.set(groupId, /* @__PURE__ */ new Map());
       this.arrivals.set(groupId, /* @__PURE__ */ new Map());
+      this.sos.set(groupId, /* @__PURE__ */ new Map());
       this.events.dirty("Members", SOON);
       return this.newCode(userId, groupId);
     }
@@ -200,7 +211,7 @@ var GeoGang = (() => {
     }
     /** The owner can remove anyone; anyone can leave. When the owner leaves, the group is deleted. */
     remove(actorId, groupId, userId) {
-      var _a;
+      var _a, _b;
       const all = this.members.get(groupId);
       const actor = all == null ? void 0 : all.get(actorId);
       if (!all || !actor) throw new AppError(404, "Group not found.");
@@ -215,11 +226,14 @@ var GeoGang = (() => {
         if ((_a = this.stops.get(groupId)) == null ? void 0 : _a.size) this.events.dirty("Stops", 0);
         this.stops.delete(groupId);
         this.arrivals.delete(groupId);
+        if ((_b = this.sos.get(groupId)) == null ? void 0 : _b.size) this.events.dirty("SOS", 0);
+        this.sos.delete(groupId);
         this.events.dirty("Groups", 0);
       } else {
         all.delete(userId);
         this.positions.get(groupId).delete(userId);
         this.arrivals.get(groupId).delete(userId);
+        if (this.sos.get(groupId).delete(userId)) this.events.dirty("SOS", 0);
       }
       this.events.dirty("Members", 0);
       this.events.dirty("LastLocations", 0);
@@ -247,6 +261,30 @@ var GeoGang = (() => {
       this.events.positionChanged(groupId, userId, position);
       this.checkStops(groupId, userId, previous, position);
       return true;
+    }
+    /** Alerts the whole group. Also shares the sender's location, because an SOS without a place is little help. */
+    startSos(userId, groupId) {
+      var _a;
+      const member = this.activeMember(userId, groupId);
+      const now = this.now();
+      const all = this.sos.get(groupId);
+      if (now - ((_a = all.get(userId)) != null ? _a : -Infinity) > SOS_LIFETIME_MS) {
+        all.set(userId, now);
+        this.events.dirty("SOS", 0);
+      }
+      if (member.shareUntil < now + SOS_SHARE_MS) {
+        member.shareUntil = now + SOS_SHARE_MS;
+        this.events.dirty("Members", 0);
+      }
+      this.events.groupChanged(groupId);
+    }
+    /** The sender ends an SOS. The owner can too, in case the sender's phone has died. */
+    endSos(actorId, groupId, userId) {
+      const actor = this.activeMember(actorId, groupId);
+      if (actorId !== userId && actor.role !== "owner") throw new AppError(403, "Only the person who sent this SOS, or the group owner, can end it.");
+      if (!this.sos.get(groupId).delete(userId)) return;
+      this.events.dirty("SOS", 0);
+      this.events.groupChanged(groupId);
     }
     /** Any member can add a stop for the whole group. */
     addStop(userId, groupId, { name, lat, lng, radius }) {
@@ -298,6 +336,13 @@ var GeoGang = (() => {
             }
           }
         }
+        for (const [userId, startedAt] of this.sos.get(groupId)) {
+          if (now - startedAt > SOS_LIFETIME_MS) {
+            this.sos.get(groupId).delete(userId);
+            this.events.dirty("SOS", 0);
+            changed = true;
+          }
+        }
         if (changed) this.events.groupChanged(groupId);
       }
     }
@@ -319,7 +364,7 @@ var GeoGang = (() => {
         youId: userId,
         shareUntil: you.shareUntil > now ? you.shareUntil : 0,
         members: all.filter((m) => m.status === "active").map((m) => {
-          var _a;
+          var _a, _b;
           const user = this.users.get(m.userId);
           const sharing = m.shareUntil > now;
           return {
@@ -328,7 +373,8 @@ var GeoGang = (() => {
             photoUrl: user.photoUrl,
             owner: m.role === "owner",
             sharing,
-            position: sharing ? (_a = this.positions.get(groupId).get(m.userId)) != null ? _a : null : null
+            sosAt: now - ((_a = this.sos.get(groupId).get(m.userId)) != null ? _a : -Infinity) <= SOS_LIFETIME_MS ? this.sos.get(groupId).get(m.userId) : 0,
+            position: sharing ? (_b = this.positions.get(groupId).get(m.userId)) != null ? _b : null : null
           };
         }),
         stops: [...this.stops.get(groupId).values()].map((s) => ({
@@ -484,10 +530,11 @@ var GeoGang = (() => {
       radius: "number",
       createdBy: "text",
       createdAt: "number"
-    }
+    },
+    SOS: { groupId: "text", userId: "text", startedAt: "number" }
   };
   var TABS = Object.keys(COLUMNS);
-  var DATA_KEY = "sheet-data-2";
+  var DATA_KEY = "sheet-data-3";
   var DATA_SECONDS = 300;
   var MAX_CACHE_CHARS = 9e4;
   var MAX_CACHE_SECONDS = 21600;
@@ -628,7 +675,7 @@ var GeoGang = (() => {
       const dirty = /* @__PURE__ */ new Set();
       const groups = new Groups({ ...readSheet(), LastLocations: [] }, scriptCrypto, { ...quiet, dirty: (tab) => dirty.add(tab) });
       const result = work(groups);
-      const all = { Users: groups.rows("Users"), Groups: groups.rows("Groups"), Members: groups.rows("Members"), Stops: groups.rows("Stops") };
+      const all = { Users: groups.rows("Users"), Groups: groups.rows("Groups"), Members: groups.rows("Members"), Stops: groups.rows("Stops"), SOS: groups.rows("SOS") };
       const changes = Object.fromEntries(Object.keys(all).filter((t) => dirty.has(t)).map((t) => [t, all[t]]));
       if (Object.keys(changes).length) saveSheet(changes, all);
       return result;
@@ -712,6 +759,11 @@ var GeoGang = (() => {
         change((groups) => groups.stopSharing(userId, groupId));
         return forgetPositions(groupId, [userId]);
       }
+      case "sos":
+        limit(30);
+        return change((groups) => groups.startSos(userId, groupIdIn(body)));
+      case "endSos":
+        return change((groups) => groups.endSos(userId, groupIdIn(body), userIdIn(body)));
       case "addStop": {
         limit(20);
         const name = text(body, "name", 40, "Name the stop, in 40 characters or fewer.");

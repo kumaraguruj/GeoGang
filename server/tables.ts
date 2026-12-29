@@ -17,6 +17,7 @@ export const tabs = {
     stopId: z.string().min(1), groupId: z.string().min(1), name: z.string(), lat: z.number(), lng: z.number(),
     radius: z.number(), createdBy: z.string(), createdAt: z.number(),
   }),
+  SOS: z.object({ groupId: z.string().min(1), userId: z.string().min(1), startedAt: z.number() }),
   LastLocations: z.object({
     groupId: z.string().min(1), userId: z.string().min(1), lat: z.number(), lng: z.number(),
     accuracy: z.number(), updatedAt: z.number(),
@@ -36,7 +37,7 @@ export interface Persistence {
 }
 
 export class MemoryPersistence implements Persistence {
-  data: Snapshot = { Users: [], Groups: [], Members: [], Stops: [], LastLocations: [] };
+  data: Snapshot = { Users: [], Groups: [], Members: [], Stops: [], SOS: [], LastLocations: [] };
   saves = 0;
   async load(): Promise<Snapshot> { return structuredClone(this.data); }
   async save(changes: Partial<Snapshot>): Promise<void> {

@@ -2,22 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import { FOREVER, LIVE_WINDOW_MS, type AppConfig, type GroupState, type Invite, type Member } from '../../shared/protocol.ts';
 import { metersBetween, type Point } from '../../shared/geo.ts';
 import { api, messageOf } from './api.ts';
-import { agoText, colorsFor, distanceText, initialOf, STALE_COLOR, YOU_COLOR } from './format.ts';
+import { agoText, colorsFor, distanceText, initialOf, SOS_COLOR, STALE_COLOR, YOU_COLOR } from './format.ts';
 import { InviteCard } from './InviteCard.tsx';
 import { MapView, type Pin } from './MapView.tsx';
 import { Icon } from './Icon.tsx';
 import { Ridge } from './Ridge.tsx';
 import { AddStop, StopList, type Radius } from './Stops.tsx';
+import { directionsTo, SosAlarm, SosButton, SosPanel, useAlarms, useSos, type SosControl } from './Sos.tsx';
 import { useSheet } from './useSheet.ts';
 import { useArrivalAlerts } from './useArrivalAlerts.ts';
+import { chime } from './sound.ts';
 import { useGroup } from './useGroup.ts';
-import { useLocationSender } from './useLocationSender.ts';
+import { useLocationSender, type LocationProblem } from './useLocationSender.ts';
 
 export function Group({ groupId, config, back }: { groupId: string; config: AppConfig; back: () => void }) {
   const { view, online, clockOffset, send } = useGroup(groupId);
   const [skipped, setSkipped] = useState(false);
-  const sharing = view.status === 'ready' && view.group.shareUntil > 0;
-  const problem = useLocationSender(sharing, send);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const group = view.status === 'ready' ? view.group : null;
+  const sharing = group !== null && group.shareUntil > 0;
+  const sos = useSos(group);
+  const { calling, ringing, answer } = useAlarms(groupId, group);
+  const { problem, here } = useLocationSender(sos.open || sos.sending, sharing, send);
 
   if (view.status === 'loading') {
     return <main className="page"><button className="round back" aria-label="Back" onClick={back}><Icon name="back" /></button><p role="status">Opening the group…</p></main>;
@@ -40,16 +46,26 @@ export function Group({ groupId, config, back }: { groupId: string; config: AppC
       </main>
     );
   }
-  if (!sharing && !skipped) return <ShareChoice group={view.group} skip={() => setSkipped(true)} />;
+  const ready = view.group;
   return (
-    <LiveMap group={view.group} online={online} clockOffset={clockOffset} config={config} problem={problem}
-      back={back} askToShare={() => setSkipped(false)} stopped={() => setSkipped(true)} />
+    <>
+      {!sharing && !skipped && !calling.length ? <ShareChoice group={ready} sos={sos} skip={() => setSkipped(true)} /> : (
+        <LiveMap group={ready} online={online} clockOffset={clockOffset} config={config} problem={problem} sos={sos} calling={calling}
+          selectedId={focusId} setSelectedId={setFocusId}
+          back={back} askToShare={() => setSkipped(false)} stopped={() => setSkipped(true)} />
+      )}
+      {sos.open && <SosPanel group={ready} sos={sos} here={here} problem={problem} />}
+      {ringing && (
+        <SosAlarm key={`${ringing.id}|${ringing.sosAt}`} person={ringing} you={ready.members.find((m) => m.id === ready.youId)!}
+          now={Date.now() + clockOffset} onAnswer={() => { answer(ringing); setFocusId(ringing.id); }} />
+      )}
+    </>
   );
 }
 
 const DURATIONS = [[1, 'For 1 hour'], [8, 'For 8 hours'], [null, 'Until I stop']] as const;
 
-function ShareChoice({ group, skip }: { group: GroupState; skip: () => void }) {
+function ShareChoice({ group, sos, skip }: { group: GroupState; sos: SosControl; skip: () => void }) {
   const [hours, setHours] = useState<1 | 8 | null>(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -92,30 +108,42 @@ function ShareChoice({ group, skip }: { group: GroupState; skip: () => void }) {
       {error && <p className="error" role="alert">{error}</p>}
       <div className="bottom stack">
         <button className="primary" onClick={start} disabled={busy}>{busy ? 'Finding your location…' : 'Share my location'}</button>
-        <button className="link" onClick={skip}>Not now</button>
+        <div className="row between"><button className="link" onClick={skip}>Not now</button><SosButton sos={sos} /></div>
       </div>
     </main>
   );
 }
 
 interface LiveProps {
-  group: GroupState; online: boolean; clockOffset: number; config: AppConfig; problem: ReturnType<typeof useLocationSender>;
+  group: GroupState; online: boolean; clockOffset: number; config: AppConfig; problem: LocationProblem;
+  sos: SosControl; calling: Member[]; selectedId: string | null; setSelectedId: (id: string | null) => void;
   back: () => void; askToShare: () => void; stopped: () => void;
 }
 
-function LiveMap({ group, online, clockOffset, config, problem, back, askToShare, stopped }: LiveProps) {
+function LiveMap({ group, online, clockOffset, config, problem, sos, calling, selectedId, setSelectedId, back, askToShare, stopped }: LiveProps) {
   const [tab, setTab] = useState<'people' | 'stops'>('people');
   const sheetRef = useRef<HTMLElement>(null);
   const { snap, setSnap, size, handle } = useSheet(sheetRef);
   const [adding, setAdding] = useState(false);
   const [searching, setSearching] = useState(false);
   const [radius, setRadius] = useState<Radius>(100);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showManage, setShowManage] = useState(false);
   const [error, setError] = useState('');
   const centre = useRef<() => Point | null>(() => null);
   const goTo = useRef<(point: Point) => void>(() => undefined);
   const { alerts, dismiss } = useArrivalAlerts(group);
+  const [ending, setEnding] = useState<string | null>(null);
+  const [safe, setSafe] = useState('');
+  const wasCalling = useRef<Member[]>([]);
+  useEffect(() => {
+    const over = wasCalling.current.find((m) => !calling.some((c) => c.id === m.id) && group.members.some((now) => now.id === m.id));
+    wasCalling.current = calling;
+    if (!over) return;
+    setSafe(over.name);
+    chime();
+    setTimeout(() => setSafe(''), 15_000);
+    // `calling` is rebuilt on every render, so compare when the group itself changes.
+  }, [group]);
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 5_000);
@@ -133,9 +161,9 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
   const distanceTo = (point: Point | null) => (point && you.position ? metersBetween(you.position, point) : null);
 
   const pins: Pin[] = group.members.flatMap((m) => (m.position ? [{
-    id: m.id, name: m.id === you.id ? 'you' : m.name, initial: initialOf(m.name), color: colorOf(m), stale: !isLive(m), position: m.position,
+    id: m.id, name: m.id === you.id ? 'you' : m.name, initial: initialOf(m.name), color: m.sosAt ? SOS_COLOR : colorOf(m), stale: !isLive(m), sos: m.sosAt > 0, position: m.position,
   }] : []));
-  const people = group.members.filter((m) => m.id !== you.id).sort((a, b) => age(a) - age(b) || a.name.localeCompare(b.name));
+  const people = group.members.filter((m) => m.id !== you.id).sort((a, b) => b.sosAt - a.sosAt || age(a) - age(b) || a.name.localeCompare(b.name));
   const liveCount = group.members.filter(isLive).length;
 
   const stop = () => {
@@ -163,6 +191,15 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
         </button>
       </header>
       <div className="alerts" role="alert">
+        {calling.map((m) => (
+          <div key={m.id} className="calling">
+            <Icon name="siren" />
+            <p><strong>{m.name} needs help</strong><small>SOS {agoText(Math.max(0, now - m.sosAt)).toLowerCase()}{m.position ? `, ${seen(m).toLowerCase()}` : ', no location yet'}</small></p>
+            {m.position && <a href={directionsTo(m.position)} target="_blank" rel="noopener noreferrer">Directions</a>}
+            {group.owner && <button className="link" onClick={() => setEnding(m.id)}>End</button>}
+          </div>
+        ))}
+        {safe && <div className="safe"><Icon name="people" /><p><strong>{safe} is safe</strong><small>The SOS has ended</small></p></div>}
         {alerts.map((alert) => (
           <div key={alert.id}>
             <Icon name="flag" />
@@ -195,7 +232,7 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
                             {initialOf(m.name)}
                             {m.photoUrl && <img src={m.photoUrl} alt="" referrerPolicy="no-referrer" onError={(e) => e.currentTarget.remove()} />}
                           </span>
-                          <span className="lines"><strong>{m.name}</strong><small className={isLive(m) ? 'on' : ''}>{seen(m)}</small></span>
+                          <span className="lines"><strong>{m.name}</strong>{m.sosAt ? <small className="danger">SOS, {seen(m).toLowerCase()}</small> : <small className={isLive(m) ? 'on' : ''}>{seen(m)}</small>}</span>
                           {distance !== null && <span className="distance">{distanceText(distance)}</span>}
                         </button>
                       </li>
@@ -213,18 +250,37 @@ function LiveMap({ group, online, clockOffset, config, problem, back, askToShare
             {error && <p className="error" role="alert">{error}</p>}
             {you.sharing ? (
               <div className="sharing">
+                <SosButton sos={sos} />
                 <p className="small">
                   {group.shareUntil === FOREVER ? 'Sharing until you stop' : `Sharing until ${new Date(group.shareUntil - clockOffset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
                   {you.position ? `, accurate to ${you.position.accuracy} m` : ''}. Keep this page open.
                 </p>
                 <button className="quiet" onClick={stop}>Stop sharing</button>
               </div>
-            ) : <button className="primary" onClick={askToShare}><Icon name="locate" />Share my location</button>}
+            ) : <div className="sharing"><SosButton sos={sos} /><button className="primary" onClick={askToShare}><Icon name="locate" />Share my location</button></div>}
           </>
         )}
       </section>
       {showManage && <Manage group={group} close={() => setShowManage(false)} />}
+      {ending && <EndSos group={group} userId={ending} name={nameOf(ending)} close={() => setEnding(null)} />}
     </main>
+  );
+}
+
+/** For the owner, when the sender's phone has died or they can't end it themselves. */
+function EndSos({ group, userId, name, close }: { group: GroupState; userId: string; name: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return (
+    <dialog ref={dialog} onClose={close} aria-labelledby="end-title">
+      <h2 id="end-title">Is {name} safe?</h2>
+      <p>Ending the SOS tells the whole group that {name} is safe. Do it only when you’re sure.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy} onClick={() => { setBusy(true); api.endSos(group.id, userId).then(close, (e: unknown) => { setError(messageOf(e)); setBusy(false); }); }}>{busy ? 'Ending…' : `Yes, ${name} is safe`}</button>
+      <button className="soft" onClick={() => dialog.current?.close()}>Keep the SOS on</button>
+    </dialog>
   );
 }
 

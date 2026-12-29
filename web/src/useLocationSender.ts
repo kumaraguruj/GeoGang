@@ -1,14 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HEARTBEAT_MS, SEND_INTERVAL_MS, type PositionMessage } from '../../shared/protocol.ts';
 
 export type LocationProblem = 'denied' | 'unavailable' | null;
 
-/** While `active`, watches this phone's position and sends the newest one every few seconds. */
-export function useLocationSender(active: boolean, send: (message: PositionMessage) => boolean): LocationProblem {
+/**
+ * Watches this phone's position while `watching` or `sharing`, and sends the newest one every few seconds while `sharing`.
+ * One watch does both jobs: a second watch in the same page can wait a long time for its first position.
+ */
+export function useLocationSender(watching: boolean, sharing: boolean, send: (message: PositionMessage) => boolean) {
+  const active = watching || sharing;
+  const [here, setHere] = useState<PositionMessage | null>(null);
+  const isSharing = useRef(sharing);
+  const flushNow = useRef<(first: boolean) => void>(() => undefined);
   const [problem, setProblem] = useState<LocationProblem>(null);
 
   useEffect(() => {
-    if (!active) { setProblem(null); return; }
+    if (!active) { setProblem(null); setHere(null); return; }
     if (!('geolocation' in navigator)) { setProblem('unavailable'); return; }
     let latest: PositionMessage | null = null;
     let sent: PositionMessage | null = null;
@@ -18,7 +25,7 @@ export function useLocationSender(active: boolean, send: (message: PositionMessa
     let ended = false;
 
     const flush = () => {
-      if (!latest || document.visibilityState !== 'visible') return;
+      if (!latest || !isSharing.current || document.visibilityState !== 'visible') return;
       if (Date.now() - sentAt < (latest === sent ? HEARTBEAT_MS : SEND_INTERVAL_MS)) return;
       if (send(latest)) { sent = latest; sentAt = Date.now(); }
     };
@@ -27,9 +34,10 @@ export function useLocationSender(active: boolean, send: (message: PositionMessa
       watch = navigator.geolocation.watchPosition(({ coords }) => {
         setProblem(null);
         latest = { type: 'position', lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
+        setHere(latest);
         flush();
       }, (error) => {
-        if (error.code === error.PERMISSION_DENIED) { latest = null; setProblem('denied'); } else setProblem('unavailable');
+        if (error.code === error.PERMISSION_DENIED) { latest = null; setHere(null); setProblem('denied'); } else setProblem('unavailable');
       }, { enableHighAccuracy: true, maximumAge: 5_000, timeout: 30_000 });
       // The browser stops location when the screen locks, so keep it on while sharing.
       navigator.wakeLock?.request('screen').then((held) => {
@@ -42,6 +50,7 @@ export function useLocationSender(active: boolean, send: (message: PositionMessa
       start();
     };
 
+    flushNow.current = (first) => { if (first) { sent = null; sentAt = 0; } flush(); };
     start();
     const timer = setInterval(flush, 1_000);
     document.addEventListener('visibilitychange', wake);
@@ -54,5 +63,10 @@ export function useLocationSender(active: boolean, send: (message: PositionMessa
     };
   }, [active, send]);
 
-  return problem;
+  useEffect(() => {
+    isSharing.current = sharing;
+    if (sharing) flushNow.current(true);
+  }, [sharing]);
+
+  return { problem, here };
 }

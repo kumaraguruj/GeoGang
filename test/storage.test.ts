@@ -52,7 +52,7 @@ const user = (n: number) => ({ userId: `g:${n}`, name: n ? `P${n}` : '=1+1', ema
 test('sets up an empty Sheet, grows it, and reads back what it wrote', async () => {
   const sheet = new FakeSheet();
   const store = new SheetsPersistence('id', sheet.request);
-  expect(await store.load()).toEqual({ Users: [], Groups: [], Members: [], Stops: [], LastLocations: [] });
+  expect(await store.load()).toEqual({ Users: [], Groups: [], Members: [], Stops: [], SOS: [], LastLocations: [] });
   expect(sheet.tabs.get('LastLocations')!.cells[0]).toEqual(['groupId', 'userId', 'lat', 'lng', 'accuracy', 'updatedAt']);
 
   const people = Array.from({ length: 20 }, (_, n) => user(n));
@@ -105,7 +105,7 @@ test('a failed save is retried with the newest data', async () => {
 
 test('timed shares expire, open-ended ones do not, and old positions are deleted', () => {
   let now = 1_000_000;
-  const groups = new Groups({ Users: [], Groups: [], Members: [], Stops: [], LastLocations: [] }, nodeCrypto('secret'),
+  const groups = new Groups({ Users: [], Groups: [], Members: [], Stops: [], SOS: [], LastLocations: [] }, nodeCrypto('secret'),
     { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {}, arrivalsChanged() {} }, () => now);
   for (const id of ['a', 'b']) groups.signIn({ id, name: id, email: '', photoUrl: '' });
   const { groupId, code } = groups.create('a', 'Trip', false);

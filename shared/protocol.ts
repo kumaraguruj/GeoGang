@@ -34,6 +34,8 @@ export interface Invite { groupId: string; code: string; expiresAt: number }
 export interface Position { lat: number; lng: number; accuracy: number; updatedAt: number }
 export interface Member {
   id: string; name: string; photoUrl: string; owner: boolean; sharing: boolean; position: Position | null;
+  /** When this person sent an SOS that is still on, or 0. */
+  sosAt: number;
 }
 export interface Stop {
   id: string; name: string; lat: number; lng: number; radius: number;

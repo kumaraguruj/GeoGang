@@ -180,6 +180,36 @@ legend { margin-bottom: 8px; padding: 0; }
 .sharing p { flex: 1; font-size: 14px; line-height: 1.3; }
 [data-snap=peek] .sheet > .error { display: none; }
 
+/* SOS. Red is used for nothing else that you can press. */
+.sos { flex: none; min-height: 50px; padding: 0 16px; border-radius: 25px; background: #d5002f; color: #fff; font-size: 18px; font-weight: 750; letter-spacing: .02em; }
+.sos.on-now { animation: beat 1.2s ease-in-out infinite; }
+@keyframes beat { 50% { box-shadow: 0 0 0 9px rgb(213 0 47 / .28); } }
+.sharing .primary { flex: 1; min-height: 50px; padding: 0 14px; }
+.sos-panel .call, .sos-panel .help { display: flex; align-items: center; justify-content: flex-start; gap: 16px; width: 100%; min-height: 76px; padding: 10px 20px; border-radius: 26px; text-align: left; text-decoration: none; }
+.sos-panel .call { min-height: 92px; background: #d5002f; color: #fff; }
+.sos-panel .call strong { font-size: 27px; }
+.sos-panel .call small { color: #fff; }
+.sos-panel .help { background: var(--field); color: var(--ink); }
+.sos-panel a svg { flex: none; }
+.sos-panel span { flex: 1; }
+.sos-panel span strong { display: block; font-size: 19px; line-height: 1.2; }
+.sos-panel span small { display: block; line-height: 1.3; font-weight: 450; }
+.sos-panel > p strong { color: var(--ink); }
+dialog.alarm { align-items: center; gap: 12px; padding: 28px 22px max(22px, env(safe-area-inset-bottom)); background: #d5002f; color: #fff; text-align: center; }
+.alarm > svg { animation: shake .5s ease-in-out infinite; }
+@keyframes shake { 25% { transform: rotate(-9deg); } 75% { transform: rotate(9deg); } }
+.alarm h2 { font-size: 36px; line-height: 1.05; }
+.alarm p { color: #fff; font-size: 17.5px; }
+.alarm .answer { width: 100%; min-height: 64px; margin-top: 6px; border-radius: 32px; background: #fff; color: #b00026; font-size: 18.5px; }
+.alarm .ghost { display: grid; place-items: center; width: 100%; min-height: 52px; border-radius: 26px; background: rgb(255 255 255 / .16); color: #fff; font-weight: 650; text-decoration: none; }
+.alarm :focus-visible { outline-color: #fff; }
+.alerts > .calling { background: #d5002f; color: #fff; }
+.alerts .calling a, .alerts .calling .link { display: grid; place-items: center; flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; background: #fff; color: #b00026; font-weight: 650; text-decoration: none; }
+.alerts .calling .link { padding: 0 10px; background: none; color: #fff; }
+.alerts > .safe { background: #0a7a43; color: #fff; }
+.pin.calling { z-index: 4; }
+.pin.calling span { animation: beat 1.2s ease-in-out infinite; }
+
 /* Adding a stop */
 .adding .sheet { height: auto; max-height: 66%; padding-top: 20px; overflow-y: auto; }
 .add-stop { display: flex; flex-direction: column; gap: 12px; }
@@ -218,6 +248,8 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
   .pill { padding: 0 14px 0 10px; gap: 6px; }
   .page .dark { padding: 0 16px; }
   .sheet { --half: 54%; padding-inline: 12px; }
+  .sharing { gap: 8px; }
+  .sharing .quiet, .sos { padding: 0 13px; }
 }
 /* Phones: dialogs rise from the bottom, within thumb reach. */
 @media (max-width: 599px) {
@@ -228,7 +260,9 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
   .live { --side: clamp(300px, 30vw, 380px); --edge: max(12px, env(safe-area-inset-left)); }
   .live .sheet, .adding .sheet { inset: 12px auto 12px var(--edge); width: var(--side); height: auto; max-height: none; padding: 84px 16px 16px; border-radius: 30px; box-shadow: var(--lift); }
   .fold { display: none; }
-  .sharing { flex-direction: column; align-items: stretch; gap: 8px; }
+  .sharing { flex-wrap: wrap; gap: 8px; }
+  .sharing p { order: -1; flex: 1 0 100%; }
+  .sharing .quiet { flex: 1; min-height: 50px; }
   .bar { top: 24px; left: calc(var(--edge) + 12px); right: auto; width: calc(var(--side) - 24px); }
   .bar .round, .bar .title, .bar .pill { box-shadow: none; }
   .bar .round, .bar .pill:not(.hot) { background: var(--field); }
@@ -274,3 +308,13 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
   .groups button:hover .ridge { transform: scale(1.04); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+@media (max-width: 359px) {
+  .sharing { flex-wrap: wrap; gap: 8px; }
+  .sharing p { order: -1; flex: 1 0 100%; }
+  .sharing .quiet { flex: 1; min-height: 50px; }
+  .alerts > .calling { flex-wrap: wrap; }
+  .alerts .calling > svg { display: none; }
+  .alerts .calling p { flex: 1 0 100%; }
+  .alerts .calling a { flex: 1; }
+}

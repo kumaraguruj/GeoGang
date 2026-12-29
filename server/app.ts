@@ -175,6 +175,15 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
     return reply.code(204).send();
   });
 
+  app.post('/api/groups/:id/sos', async (request, reply) => {
+    groups.startSos(currentUser(request).id, idParam.parse(request.params).id);
+    return reply.code(204).send();
+  });
+  app.delete('/api/groups/:id/sos/:userId', async (request, reply) => {
+    const { id, userId } = memberParams.parse(request.params);
+    groups.endSos(currentUser(request).id, id, userId);
+    return reply.code(204).send();
+  });
   app.post('/api/groups/:id/stops', async (request) => {
     const me = currentUser(request);
     return groups.addStop(me.id, idParam.parse(request.params).id, stopBody.parse(request.body));

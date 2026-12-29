@@ -1,5 +1,6 @@
 const COLORS = ['#C2185B', '#B24A00', '#7B2CBF', '#00695C', '#8A1C1C', '#455A00', '#5D4037', '#00618A'];
 export const YOU_COLOR = '#2B3AF0';
+export const SOS_COLOR = '#D5002F';
 export const STALE_COLOR = '#5B5870';
 
 /** Gives people different colours (until the palette runs out), and the same ones on every phone. */

@@ -42,7 +42,11 @@ export const useGroup: typeof serverUseGroup = (groupId) => {
         setOnline(true);
         // A change finished while this answer was on its way, so the next answer is the true one.
         if (!again) {
-          if (message.type === 'state') { setClockOffset(message.now - Date.now()); setView({ status: 'ready', group: message.group }); }
+          if (message.type === 'state') {
+            // So that the first position of the next share also goes out at once.
+            if (message.group.shareUntil === 0) sentOnce.current = false;
+            setClockOffset(message.now - Date.now()); setView({ status: 'ready', group: message.group });
+          }
           else if (message.type === 'pending') setView({ status: 'pending', groupName: message.groupName });
           else if (message.type === 'removed') { stopped = true; setView({ status: 'removed' }); }
         }

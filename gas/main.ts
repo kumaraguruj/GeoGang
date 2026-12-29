@@ -31,7 +31,7 @@ function change<T>(work: (groups: Groups) => T): T {
     const dirty = new Set<string>();
     const groups = new Groups({ ...readSheet(), LastLocations: [] }, scriptCrypto, { ...quiet, dirty: (tab) => dirty.add(tab) });
     const result = work(groups);
-    const all = { Users: groups.rows('Users'), Groups: groups.rows('Groups'), Members: groups.rows('Members'), Stops: groups.rows('Stops') } as SheetData;
+    const all = { Users: groups.rows('Users'), Groups: groups.rows('Groups'), Members: groups.rows('Members'), Stops: groups.rows('Stops'), SOS: groups.rows('SOS') } as SheetData;
     const changes = Object.fromEntries((Object.keys(all) as SheetTab[]).filter((t) => dirty.has(t)).map((t) => [t, all[t]]));
     if (Object.keys(changes).length) saveSheet(changes, all);
     return result;
@@ -115,6 +115,8 @@ function handle(body: Body): unknown {
       change((groups) => groups.stopSharing(userId, groupId));
       return forgetPositions(groupId, [userId]);
     }
+    case 'sos': limit(30); return change((groups) => groups.startSos(userId, groupIdIn(body)));
+    case 'endSos': return change((groups) => groups.endSos(userId, groupIdIn(body), userIdIn(body)));
     case 'addStop': {
       limit(20);
       const name = text(body, 'name', 40, 'Name the stop, in 40 characters or fewer.');

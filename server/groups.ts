@@ -1,4 +1,4 @@
-import { ARRIVAL_LIFETIME_MS, FOREVER, MAX_STOPS } from '../shared/constants.ts';
+import { ARRIVAL_LIFETIME_MS, FOREVER, MAX_STOPS, SOS_LIFETIME_MS, SOS_SHARE_MS } from '../shared/constants.ts';
 import { metersToPath } from '../shared/geo.ts';
 import type { GroupState, GroupSummary, Invite, Me, NewStop, Position } from '../shared/protocol.ts';
 import type { Row, Snapshot, TabName } from './tables.ts';
@@ -52,6 +52,8 @@ export class Groups {
   private readonly members = new Map<string, Map<string, Membership>>();
   private readonly positions = new Map<string, Map<string, Position>>();
   private readonly stops = new Map<string, Map<string, StopRow>>();
+  /** Group, then person, to when they sent an SOS that is still on. */
+  private readonly sos = new Map<string, Map<string, number>>();
   /** Group, then person. Kept in memory only, because it says where people have been. */
   private readonly arrivals = new Map<string, Map<string, Reached>>();
 
@@ -66,6 +68,7 @@ export class Groups {
       this.positions.set(group.groupId, new Map());
       this.stops.set(group.groupId, new Map());
       this.arrivals.set(group.groupId, new Map());
+      this.sos.set(group.groupId, new Map());
     }
     for (const stop of data.Stops) this.stops.get(stop.groupId)?.set(stop.stopId, stop);
     for (const m of data.Members) {
@@ -73,6 +76,9 @@ export class Groups {
     }
     for (const { groupId, userId, ...position } of data.LastLocations) {
       if (this.members.get(groupId)?.has(userId)) this.positions.get(groupId)?.set(userId, position);
+    }
+    for (const { groupId, userId, startedAt } of data.SOS) {
+      if (this.members.get(groupId)?.has(userId)) this.sos.get(groupId)?.set(userId, startedAt);
     }
     for (const { groupId, userId, reached } of arrivals) this.arrivals.get(groupId)?.set(userId, reached);
   }
@@ -83,6 +89,8 @@ export class Groups {
       case 'Groups': return [...this.groups.values()];
       case 'Members': return [...this.members.values()].flatMap((m) => [...m.values()]);
       case 'Stops': return [...this.stops.values()].flatMap((s) => [...s.values()]);
+      case 'SOS':
+        return [...this.sos].flatMap(([groupId, byUser]) => [...byUser].map(([userId, startedAt]) => ({ groupId, userId, startedAt })));
       case 'LastLocations':
         return [...this.positions].flatMap(([groupId, byUser]) =>
           [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
@@ -126,6 +134,7 @@ export class Groups {
     this.positions.set(groupId, new Map());
     this.stops.set(groupId, new Map());
     this.arrivals.set(groupId, new Map());
+    this.sos.set(groupId, new Map());
     this.events.dirty('Members', SOON);
     return this.newCode(userId, groupId);
   }
@@ -184,11 +193,14 @@ export class Groups {
       if (this.stops.get(groupId)?.size) this.events.dirty('Stops', 0);
       this.stops.delete(groupId);
       this.arrivals.delete(groupId);
+      if (this.sos.get(groupId)?.size) this.events.dirty('SOS', 0);
+      this.sos.delete(groupId);
       this.events.dirty('Groups', 0);
     } else {
       all.delete(userId);
       this.positions.get(groupId)!.delete(userId);
       this.arrivals.get(groupId)!.delete(userId);
+      if (this.sos.get(groupId)!.delete(userId)) this.events.dirty('SOS', 0);
     }
     this.events.dirty('Members', 0);
     this.events.dirty('LastLocations', 0);
@@ -218,6 +230,32 @@ export class Groups {
     this.events.positionChanged(groupId, userId, position);
     this.checkStops(groupId, userId, previous, position);
     return true;
+  }
+
+  /** Alerts the whole group. Also shares the sender's location, because an SOS without a place is little help. */
+  startSos(userId: string, groupId: string): void {
+    const member = this.activeMember(userId, groupId);
+    const now = this.now();
+    const all = this.sos.get(groupId)!;
+    // A repeat, as when a phone retries on a bad signal, keeps the first time so that it doesn't ring twice.
+    if (now - (all.get(userId) ?? -Infinity) > SOS_LIFETIME_MS) {
+      all.set(userId, now);
+      this.events.dirty('SOS', 0);
+    }
+    if (member.shareUntil < now + SOS_SHARE_MS) {
+      member.shareUntil = now + SOS_SHARE_MS;
+      this.events.dirty('Members', 0);
+    }
+    this.events.groupChanged(groupId);
+  }
+
+  /** The sender ends an SOS. The owner can too, in case the sender's phone has died. */
+  endSos(actorId: string, groupId: string, userId: string): void {
+    const actor = this.activeMember(actorId, groupId);
+    if (actorId !== userId && actor.role !== 'owner') throw new AppError(403, 'Only the person who sent this SOS, or the group owner, can end it.');
+    if (!this.sos.get(groupId)!.delete(userId)) return;
+    this.events.dirty('SOS', 0);
+    this.events.groupChanged(groupId);
   }
 
   /** Any member can add a stop for the whole group. */
@@ -266,6 +304,9 @@ export class Groups {
           if (now - at > ARRIVAL_LIFETIME_MS) { delete reached[stopId]; changed = true; }
         }
       }
+      for (const [userId, startedAt] of this.sos.get(groupId)!) {
+        if (now - startedAt > SOS_LIFETIME_MS) { this.sos.get(groupId)!.delete(userId); this.events.dirty('SOS', 0); changed = true; }
+      }
       if (changed) this.events.groupChanged(groupId);
     }
   }
@@ -288,6 +329,7 @@ export class Groups {
         const sharing = m.shareUntil > now;
         return {
           id: m.userId, name: user.name, photoUrl: user.photoUrl, owner: m.role === 'owner', sharing,
+          sosAt: now - (this.sos.get(groupId)!.get(m.userId) ?? -Infinity) <= SOS_LIFETIME_MS ? this.sos.get(groupId)!.get(m.userId)! : 0,
           position: sharing ? this.positions.get(groupId)!.get(m.userId) ?? null : null,
         };
       }),

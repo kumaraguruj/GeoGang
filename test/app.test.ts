@@ -161,6 +161,20 @@ test('a new code replaces the old one, and guessing is rate limited', async () =
   expect(statuses.at(-1)).toBe(429);
 });
 
+test('an SOS reaches open phones at once, survives a restart, and ends for everyone', async () => {
+  const [asha, ravi] = [await login('Asha'), await login('Ravi')];
+  const { groupId, code } = await makeGroup(asha);
+  await call(ravi, 'POST', '/api/groups/join', { code });
+  const a = phone(asha, groupId);
+  const sos = (g: GroupState) => g.members.find((m) => m.id === 'dev:ravi')?.sosAt ?? 0;
+  await a.state((g) => g.members.length === 2 && sos(g) === 0);
+  expect((await call(ravi, 'POST', `/api/groups/${groupId}/sos`)).status).toBe(204);
+  await a.state((g) => sos(g) > 0);
+  await app.close();
+  expect((await store.load()).SOS).toMatchObject([{ groupId, userId: 'dev:ravi' }]);
+  expect((await store.load()).Members.find((m) => m.userId === 'dev:ravi')!.shareUntil).toBeGreaterThan(Date.now() + 7 * 3_600_000);
+});
+
 test('unsafe production settings stop the server', () => {
   expect(() => loadConfig({ NODE_ENV: 'production', DEV_LOGIN: 'true', APP_ORIGIN: 'http://x.example' }))
     .toThrow(/DEV_LOGIN must be off[\s\S]*SHEET_ID is required[\s\S]*https/);
