@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { GroupSummary, Invite, Me } from '../../shared/protocol.ts';
 import { LanguagePicker, t } from './i18n.tsx';
 import { api, messageOf } from './api.ts';
+import { Company } from './Company.tsx';
 import { Icon } from './Icon.tsx';
 import { Logo } from './Logo.tsx';
 import { InviteCard } from './InviteCard.tsx';
@@ -63,6 +64,7 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
       <div className="bottom stack">
         <button className="primary" onClick={() => setCreating(true)}><Icon name="add" />{t('Create a group')}</button>
         <div className="row between account"><p className="small">{t('Signed in as {email}', { email: me.email })}</p><button className="link" onClick={onSignOut}>{t('Sign out')}</button></div>
+        <Company />
       </div>
     </main>
   );

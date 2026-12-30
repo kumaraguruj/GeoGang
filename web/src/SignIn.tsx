@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AppConfig, Me } from '../../shared/protocol.ts';
 import { LanguagePicker, t, useLang } from './i18n.tsx';
 import { api, messageOf } from './api.ts';
+import { Company } from './Company.tsx';
 import { Logo } from './Logo.tsx';
 import { Climb } from './Ridge.tsx';
 
@@ -76,6 +77,7 @@ export function SignIn({ config, onSignedIn }: { config: AppConfig; onSignedIn: 
           <a href={`${import.meta.env.BASE_URL}privacy.html`}>{t('Privacy policy')}</a>
         </p>
         <LanguagePicker />
+        <Company />
       </section>
     </main>
   );

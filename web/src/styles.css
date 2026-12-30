@@ -369,3 +369,11 @@ html:not(:lang(en)) .alerts .calling button, html:not(:lang(en)) .alerts .callin
 }
 .title { min-width: 0; }
 .title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.company { color: var(--muted); font-size: 13px; line-height: 1.4; text-align: center; }
+.company p { font-size: inherit; }
+.company a { display: inline-block; padding: 6px 5px; color: var(--tint-ink); overflow-wrap: anywhere; }
+.account .link { flex: none; white-space: nowrap; }
+.account p { text-align: left; }
+/* The card may push past the picture on a short screen, but never over the name. */
+@media (orientation: portrait) { .welcome .card { margin-top: 84px; } }

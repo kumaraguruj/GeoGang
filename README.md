@@ -147,3 +147,9 @@ Works with the Apps Script backend only; the Node server doesn't offer it.
 ## Commands
 
 `npm test`, `npm run typecheck`, `npm run build`, `npm start`
+
+## Copyright
+
+© 2026 [Phoenix Software Studio](https://www.phoenixsoftware.studio/). All rights reserved. Contact: hello@phoenixsoftware.studio
+
+The libraries, fonts and map data GeoGang uses belong to their owners and keep their own licences.
