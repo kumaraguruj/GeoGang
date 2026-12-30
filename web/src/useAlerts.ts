@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AlertSubscription } from '../../shared/protocol.ts';
+import { t } from './i18n.tsx';
 import { api, messageOf } from './api.ts';
 
 /** `install`: an iPhone or iPad allows alerts only for apps on the Home Screen. */
@@ -99,9 +100,9 @@ export function useAlerts() {
       const permission = await Notification.requestPermission();
       if (permission === 'granted') { await subscribe(publicKey); setState('on'); return true; }
       if (permission === 'denied') setState('blocked');
-      else setError('Your browser is still waiting for an answer. Tap Allow when it asks.');
+      else setError(t('Your browser is still waiting for an answer. Tap Allow when it asks.'));
     } catch (e) {
-      setError(`Alerts are still off. ${messageOf(e)}`);
+      setError(`${t('Alerts are still off.')} ${messageOf(e)}`);
     } finally { setBusy(false); }
     return false;
   }, [publicKey]);

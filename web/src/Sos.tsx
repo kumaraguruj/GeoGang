@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { metersBetween, type Point } from '../../shared/geo.ts';
 import type { GroupState, Member, PositionMessage, SosReply } from '../../shared/protocol.ts';
+import { Rich, t } from './i18n.tsx';
 import { api, ApiError, messageOf } from './api.ts';
-import { agoText, distanceText } from './format.ts';
+import { accuracyText, agoInText, distanceText } from './format.ts';
 import { batteryPercent } from './battery.ts';
 import { Icon } from './Icon.tsx';
 import { siren } from './sound.ts';
@@ -33,8 +34,8 @@ export function useSos(group: GroupState | null) {
       } catch (error) {
         if (stopped) return;
         const temporary = !(error instanceof ApiError) || error.status === 0 || error.status === 429 || error.status >= 500;
-        if (temporary) { setTrouble('Not sent yet. Trying again every few seconds. Call or text as well.'); timer = setTimeout(() => void attempt(), RETRY_MS); }
-        else { setSending(false); setTrouble(`Not sent. ${messageOf(error)}`); }
+        if (temporary) { setTrouble(t('Not sent yet. Trying again every few seconds. Call or text as well.')); timer = setTimeout(() => void attempt(), RETRY_MS); }
+        else { setSending(false); setTrouble(`${t('Not sent.')} ${messageOf(error)}`); }
       }
     };
     void attempt();
@@ -55,14 +56,14 @@ export type SosControl = ReturnType<typeof useSos>;
 
 export function SosButton({ sos }: { sos: SosControl }) {
   const on = sos.active || sos.sending;
-  return <button className={on ? 'sos on-now' : 'sos'} aria-label={on ? 'Your SOS is on. Open' : 'SOS: get help'} onClick={sos.show}>SOS</button>;
+  return <button className={on ? 'sos on-now' : 'sos'} aria-label={on ? t('Your SOS is on. Open') : t('SOS: get help')} onClick={sos.show}>SOS</button>;
 }
 
 /** "On the way: Ranga. Seen by Vipin." */
 export function repliesText(replies: SosReply[], nameOf: (id: string) => string): string {
   const names = (coming: boolean) => replies.filter((r) => r.coming === coming).map((r) => nameOf(r.userId)).join(', ');
   const [coming, seen] = [names(true), names(false)];
-  return [coming && `On the way: ${coming}.`, seen && `Seen by ${seen}.`].filter(Boolean).join(' ') || 'No answer yet.';
+  return [coming && t('On the way: {names}.', { names: coming }), seen && t('Seen by {names}.', { names: seen })].filter(Boolean).join(' ') || t('No answer yet.');
 }
 
 interface PanelProps { group: GroupState; sos: SosControl; here: PositionMessage | null; problem: LocationProblem }
@@ -77,57 +78,57 @@ export function SosPanel({ group, sos, here: watched, problem }: PanelProps) {
 
   const others = group.members.filter((m) => m.id !== group.youId);
   const missing = others.filter((m) => !m.alerts);
-  const closed = !others.length ? <strong>Nobody else is in this group, so call or text.</strong>
-    : missing.length === others.length ? <><strong>Nobody is alerted while GeoGang is closed on their phone,</strong> so call or text as well.</>
-    : missing.length ? <>Phones with alerts on ring even when locked. <strong>These people don’t have alerts on: {missing.map((m) => m.name).join(', ')}.</strong> Call or text them.</>
-    : <>Their phones ring even when locked, if they have signal. Call or text as well.</>;
+  const closed = !others.length ? <Rich phrase="*Nobody else is in this group, so call or text.*" />
+    : missing.length === others.length ? <Rich phrase="*Nobody is alerted while GeoGang is closed on their phone,* so call or text as well." />
+    : missing.length ? <Rich phrase="Phones with alerts on ring even when locked. *These people don’t have alerts on: {names}.* Call or text them." vars={{ names: missing.map((m) => m.name).join(', ') }} />
+    : t('Their phones ring even when locked, if they have signal. Call or text as well.');
 
-  const place = here ? ` I am here, to within ${Math.round(here.accuracy)} m: https://maps.google.com/?q=${here.lat.toFixed(6)},${here.lng.toFixed(6)}` : '';
-  const message = `SOS from ${you.name}. I need help.${place}`;
+  const place = here ? ` ${t('I am here, to within {distance}: {link}', { distance: accuracyText(here.accuracy), link: `https://maps.google.com/?q=${here.lat.toFixed(6)},${here.lng.toFixed(6)}` })}` : '';
+  const message = t('SOS from {name}. I need help.', { name: you.name }) + place;
   const safe = () => {
     setBusy(true);
     setError('');
-    api.endSos(group.id, group.youId).then(sos.close, (e: unknown) => setError(`Your SOS is still on. ${messageOf(e)}`)).finally(() => setBusy(false));
+    api.endSos(group.id, group.youId).then(sos.close, (e: unknown) => setError(`${t('Your SOS is still on.')} ${messageOf(e)}`)).finally(() => setBusy(false));
   };
 
   return (
     <dialog ref={dialog} className="sos-panel" onClose={sos.close} aria-labelledby="sos-title">
       <div className="row between">
-        <h2 id="sos-title">{sos.active ? 'Your SOS is on' : 'Get help'}</h2>
-        <button className="round flat" aria-label="Close" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+        <h2 id="sos-title">{sos.active ? t('Your SOS is on') : t('Get help')}</h2>
+        <button className="round flat" aria-label={t('Close')} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </div>
-      <a className="call" href={`tel:${EMERGENCY}`}><Icon name="phone" size={28} /><span><strong>Call {EMERGENCY}</strong><small>Police, fire and ambulance in India</small></span></a>
+      <a className="call" href={`tel:${EMERGENCY}`}><Icon name="phone" size={28} /><span><strong>{t('Call {number}', { number: EMERGENCY })}</strong><small>{t('Police, fire and ambulance in India')}</small></span></a>
       {sos.active && (
-        <ul className="answers" aria-label="Answers to your SOS" aria-live="polite">
+        <ul className="answers" aria-label={t('Answers to your SOS')} aria-live="polite">
           {you.replies.length ? [...you.replies].sort((a, b) => Number(b.coming) - Number(a.coming)).map((r) => {
             const person = group.members.find((m) => m.id === r.userId);
             const away = here && person?.position ? distanceText(metersBetween(here, person.position)) : '';
-            return <li key={r.userId} className={r.coming ? 'coming' : ''}><strong>{person?.name ?? 'Someone'}</strong><span>{r.coming ? `On the way${away && `, ${away} away`}` : 'Has seen it'}</span></li>;
-          }) : <li>No answer yet</li>}
+            return <li key={r.userId} className={r.coming ? 'coming' : ''}><strong>{person?.name ?? t('Someone')}</strong><span>{!r.coming ? t('Has seen it') : away ? t('On the way, {distance} away', { distance: away }) : t('On the way')}</span></li>;
+          }) : <li>{t('No answer yet.')}</li>}
         </ul>
       )}
       {sos.active ? (
-        <p>Everyone who has this group open gets an alarm and can see where you are. {closed}</p>
+        <p>{t('Everyone who has this group open gets an alarm and can see where you are.')} {closed}</p>
       ) : (
         <button className="help" onClick={sos.sending ? sos.cancel : sos.send}>
           <Icon name="siren" size={28} />
           <span>
-            <strong>{sos.sending ? 'Sending… tap to cancel' : 'Alert my group'}</strong>
-            <small>Sounds an alarm on their phones, and shares your location for 8 hours</small>
+            <strong>{sos.sending ? t('Sending… tap to cancel') : t('Alert my group')}</strong>
+            <small>{t('Sounds an alarm on their phones, and shares your location for 8 hours')}</small>
           </span>
         </button>
       )}
       {(sos.trouble || error) && <p className="error" role="alert">{error || sos.trouble}</p>}
       <a className="help" href={`sms:?&body=${encodeURIComponent(message)}`}>
         <Icon name="message" size={28} />
-        <span><strong>Text my location</strong><small>{here ? 'Works without mobile data. You choose who gets it' : problem === 'denied' ? 'Location is blocked for this site, so type where you are' : 'Still finding your location. You can text without it'}</small></span>
+        <span><strong>{t('Text my location')}</strong><small>{here ? t('Works without mobile data. You choose who gets it') : problem === 'denied' ? t('Location is blocked for this site, so type where you are') : t('Still finding your location. You can text without it')}</small></span>
       </a>
       {'share' in navigator && (
         <button className="help" onClick={() => { navigator.share({ text: message }).catch(() => undefined); }}>
-          <Icon name="share" size={28} /><span><strong>Send another way</strong><small>WhatsApp or any app on your phone</small></span>
+          <Icon name="share" size={28} /><span><strong>{t('Send another way')}</strong><small>{t('WhatsApp or any app on your phone')}</small></span>
         </button>
       )}
-      {sos.active && <button className="dark" disabled={busy} onClick={safe}>{busy ? 'Telling your group…' : 'I’m safe now'}</button>}
+      {sos.active && <button className="dark" disabled={busy} onClick={safe}>{busy ? t('Telling your group…') : t('I’m safe now')}</button>}
     </dialog>
   );
 }
@@ -189,16 +190,18 @@ export function SosAlarm({ person, you, now, onAnswer }: AlarmProps) {
   return (
     <dialog ref={dialog} role="alertdialog" className="alarm" aria-labelledby="alarm-title" aria-describedby="alarm-text" onCancel={(e) => { e.preventDefault(); onAnswer(false); }}>
       <Icon name="siren" size={56} />
-      <h2 id="alarm-title">{person.name} needs help</h2>
+      <h2 id="alarm-title">{t('{name} needs help', { name: person.name })}</h2>
       <p id="alarm-text">
-        SOS sent {agoText(Math.max(0, now - person.sosAt)).toLowerCase()}.
-        {position
-          ? ` ${you.position ? `${distanceText(metersBetween(you.position, position))} from you. ` : ''}Location from ${agoText(Math.max(0, now - position.updatedAt)).toLowerCase()}, accurate to ${position.accuracy} m.`
-          : ' Their location hasn’t arrived yet.'}
+        {[
+          t('SOS sent {ago}.', { ago: agoInText(Math.max(0, now - person.sosAt)) }),
+          position && you.position && t('{distance} from you.', { distance: distanceText(metersBetween(you.position, position)) }),
+          position ? t('Location from {ago}, accurate to {distance}.', { ago: agoInText(Math.max(0, now - position.updatedAt)), distance: accuracyText(position.accuracy) })
+            : t('Their location hasn’t arrived yet.'),
+        ].filter(Boolean).join(' ')}
       </p>
-      <button className="answer" autoFocus onClick={() => onAnswer(true)}>I’m coming</button>
-      <button className="ghost" onClick={() => onAnswer(false)}>{position ? 'Stop the alarm and show me where' : 'Stop the alarm'}</button>
-      <a className="ghost" href={`tel:${EMERGENCY}`} onClick={() => onAnswer(false)}>Call {EMERGENCY}</a>
+      <button className="answer" autoFocus onClick={() => onAnswer(true)}>{t('I’m coming')}</button>
+      <button className="ghost" onClick={() => onAnswer(false)}>{position ? t('Stop the alarm and show me where') : t('Stop the alarm')}</button>
+      <a className="ghost" href={`tel:${EMERGENCY}`} onClick={() => onAnswer(false)}>{t('Call {number}', { number: EMERGENCY })}</a>
     </dialog>
   );
 }

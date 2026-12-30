@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { GroupSummary, Invite, Me } from '../../shared/protocol.ts';
+import { LanguagePicker, t } from './i18n.tsx';
 import { api, messageOf } from './api.ts';
 import { Icon } from './Icon.tsx';
 import { Logo } from './Logo.tsx';
@@ -32,10 +33,10 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
     <main className="page">
       <header className="row between">
         <span className="wordmark"><Logo size={34} pin="#2B3AF0" />GeoGang</span>
-        <button className="link" onClick={onSignOut}>Sign out</button>
+        <LanguagePicker />
       </header>
-      <h1>Hi {me.name.split(' ')[0]}</h1>
-      {groups === null ? <div role="status" aria-label="Loading your groups" className="groups"><span className="skeleton" /><span className="skeleton" /></div> : groups.length > 0 ? (
+      <h1>{t('Hi {name}', { name: me.name.split(' ')[0]! })}</h1>
+      {groups === null ? <div role="status" aria-label={t('Loading your groups')} className="groups"><span className="skeleton" /><span className="skeleton" /></div> : groups.length > 0 ? (
         <ul className="groups">
           {groups.map((group) => (
             <li key={group.id}>
@@ -43,25 +44,25 @@ export function Home({ me, joinCode, open, onSignOut }: Props) {
                 <Ridge seed={group.id} />
                 <span className="lines">
                   <strong>{group.name}</strong>
-                  <small>{group.pending ? 'Waiting for approval' : `${group.members} ${group.members === 1 ? 'person' : 'people'}`}</small>
+                  <small>{group.pending ? t('Waiting for approval') : group.members === 1 ? t('1 person') : t('{n} people', { n: group.members })}</small>
                 </span>
               </button>
             </li>
           ))}
         </ul>
-      ) : <p>You’re not in a group yet. Create one for your next trip, or join with a code from a friend.</p>}
+      ) : <p>{t('You’re not in a group yet. Create one for your next trip, or join with a code from a friend.')}</p>}
       <form onSubmit={join}>
-        <label htmlFor="code">Have a group code?</label>
+        <label htmlFor="code">{t('Have a group code?')}</label>
         <div className="row">
           <input id="code" className="code-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())}
             placeholder="K7M-4QX" autoComplete="off" autoCapitalize="characters" maxLength={9} required />
-          <button className="dark" disabled={busy}>Join</button>
+          <button className="dark" disabled={busy}>{t('Join')}</button>
         </div>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="bottom stack">
-        <button className="primary" onClick={() => setCreating(true)}><Icon name="add" />Create a group</button>
-        <p className="small account">Signed in as {me.email}</p>
+        <button className="primary" onClick={() => setCreating(true)}><Icon name="add" />{t('Create a group')}</button>
+        <div className="row between account"><p className="small">{t('Signed in as {email}', { email: me.email })}</p><button className="link" onClick={onSignOut}>{t('Sign out')}</button></div>
       </div>
     </main>
   );
@@ -77,31 +78,31 @@ function Create({ back, open }: { back: () => void; open: (groupId: string) => v
   if (invite) {
     return (
       <main className="page">
-        <h1>Invite people to {name.trim()}</h1>
+        <h1>{t('Invite people to {name}', { name: name.trim() })}</h1>
         <InviteCard invite={invite} groupName={name.trim()} />
-        <p>{approval ? 'You’ll approve each person before they see the map.' : 'Anyone with this code joins straight away.'}</p>
-        <button className="primary bottom" onClick={() => open(invite.groupId)}>Continue</button>
+        <p>{approval ? t('You’ll approve each person before they see the map.') : t('Anyone with this code joins straight away.')}</p>
+        <button className="primary bottom" onClick={() => open(invite.groupId)}>{t('Continue')}</button>
       </main>
     );
   }
   return (
     <main className="page">
-      <button className="round back" aria-label="Back" onClick={back}><Icon name="back" /></button>
-      <h1>Name your group</h1>
+      <button className="round back" aria-label={t('Back')} onClick={back}><Icon name="back" /></button>
+      <h1>{t('Name your group')}</h1>
       <form className="grow" onSubmit={(event) => {
         event.preventDefault();
         setBusy(true);
         setError('');
         api.createGroup(name, approval).then(setInvite, (e: unknown) => { setError(messageOf(e)); setBusy(false); });
       }}>
-        <label htmlFor="group-name">Group name</label>
-        <input id="group-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="Weekend trip" required />
+        <label htmlFor="group-name">{t('Group name')}</label>
+        <input id="group-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={t('Weekend trip')} required />
         <label className="switch">
-          <span><strong>Approve new members</strong><small>You confirm each person before they see the map</small></span>
+          <span><strong>{t('Approve new members')}</strong><small>{t('You confirm each person before they see the map')}</small></span>
           <input type="checkbox" role="switch" checked={approval} onChange={(e) => setApproval(e.target.checked)} />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary bottom" disabled={busy}>Create group</button>
+        <button className="primary bottom" disabled={busy}>{t('Create group')}</button>
       </form>
     </main>
   );

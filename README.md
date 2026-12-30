@@ -92,6 +92,13 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
 - Sending keeps retrying on a bad signal. It also shares the sender's location for 8 hours.
 - The sender ends it with "I'm safe now". The owner can end it too. It ends by itself after 12 hours.
 
+## Languages
+
+English, Tamil, Malayalam, Telugu, Kannada and Hindi. The page starts in the phone's language, and everyone can choose their own.
+All phrases are in `web/src/strings/`, keyed by the English text, one line per phrase. To correct one, edit that line. To add a
+language, add a column there and an entry in `web/src/i18n.tsx`. The tests fail if a phrase, a `{blank}` or a server message is
+missing. The privacy policy and place search results are in English only.
+
 ## Trips
 
 Each phone adds up its own distance, time and moving time (`web/src/trip.ts`) and sends only the totals. It ignores steps shorter

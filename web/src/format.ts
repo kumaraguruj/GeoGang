@@ -1,3 +1,5 @@
+import { t } from './i18n.tsx';
+
 const COLORS = ['#C2185B', '#B24A00', '#7B2CBF', '#00695C', '#8A1C1C', '#455A00', '#5D4037', '#00618A'];
 export const YOU_COLOR = '#2B3AF0';
 export const SOS_COLOR = '#D5002F';
@@ -22,20 +24,22 @@ export function colorsFor(ids: string[]): Map<string, string> {
 export const initialOf = (name: string) => (Array.from(name.trim())[0] ?? '?').toUpperCase();
 
 export function distanceText(meters: number): string {
-  if (meters < 1_000) return `${Math.round(meters / 10) * 10} m`;
-  return `${(meters / 1_000).toFixed(meters < 10_000 ? 1 : 0)} km`;
+  if (meters < 1_000) return t('{n} m', { n: Math.round(meters / 10) * 10 });
+  return t('{n} km', { n: (meters / 1_000).toFixed(meters < 10_000 ? 1 : 0) });
 }
-
-export const tripDistanceText = (meters: number) => (meters < 1_000 ? distanceText(meters) : `${(meters / 1_000).toFixed(1)} km`);
+export const accuracyText = (meters: number) => t('{n} m', { n: Math.round(meters) });
+export const tripDistanceText = (meters: number) => (meters < 1_000 ? distanceText(meters) : t('{n} km', { n: (meters / 1_000).toFixed(1) }));
 
 export function durationText(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 1) return 'under 1 min';
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+  const [h, m] = [Math.floor(seconds / 3_600), Math.floor(seconds / 60) % 60];
+  if (seconds < 60) return t('under 1 min');
+  return !h ? t('{m} min', { m }) : m ? t('{h} h {m} min', { h, m }) : t('{h} h', { h });
 }
 
 export function agoText(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return 'Just now';
-  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
+  if (minutes < 1) return t('Just now');
+  return minutes < 60 ? t('{n} min ago', { n: minutes }) : t('{n} h ago', { n: Math.floor(minutes / 60) });
 }
+/** For the middle of a sentence. */
+export const agoInText = (ms: number) => agoText(ms).toLowerCase();

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, Me } from '../../shared/protocol.ts';
+import { t, useLang } from './i18n.tsx';
 import { api, ApiError, messageOf } from './api.ts';
 import { Group } from './Group.tsx';
 import { Home } from './Home.tsx';
@@ -17,6 +18,7 @@ const readRoute = () => {
 };
 
 export function App() {
+  useLang();
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState('');
@@ -39,8 +41,8 @@ export function App() {
 
   const go = useCallback((path: string) => { history.pushState(null, '', BASE + path); setRoute(readRoute()); }, []);
 
-  if (error) return <main className="page"><p className="error" role="alert">{error}</p><button className="primary" onClick={start}>Try again</button></main>;
-  if (!config) return <main className="page"><p role="status">Loading…</p></main>;
+  if (error) return <main className="page"><p className="error" role="alert">{error}</p><button className="primary" onClick={start}>{t('Try again')}</button></main>;
+  if (!config) return <main className="page"><p role="status">{t('Loading…')}</p></main>;
   if (!me) return <SignIn config={config} onSignedIn={setMe} />;
   if (route.groupId) return <Group key={route.groupId} groupId={route.groupId} config={config} back={() => go('/')} />;
   return (

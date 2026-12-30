@@ -2,6 +2,7 @@ import '@fontsource-variable/anek-tamil';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import './fonts.css';
 import './styles.css';
 
 // Keeps the page itself on the phone, so GeoGang opens without a signal. Only the published site has this worker's file list.

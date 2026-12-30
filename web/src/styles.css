@@ -18,7 +18,7 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--surface); color: var(--ink); font: 450 16.5px/1.4 'Anek Tamil Variable', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--surface); color: var(--ink); font: 450 16.5px/1.4 'Anek Tamil Variable', 'Anek Malayalam Variable', 'Anek Telugu Variable', 'Anek Kannada Variable', 'Anek Devanagari Variable', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p, ul, fieldset { margin: 0; padding: 0; }
 h1 { font-size: 38px; line-height: 1.05; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
 h2 { font-size: 25px; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -342,3 +342,30 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
 .covered { flex: none; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .live .tabs button { gap: 6px; padding: 0 4px; }
 @media (max-width: 379px) { .live .tabs svg { display: none; } }
+
+/* Languages */
+.language { display: inline-flex; align-items: center; gap: 6px; padding-left: 14px; border-radius: 24px; background: var(--field); color: var(--tint-ink); font-weight: 650; }
+.language svg { flex: none; }
+.language select { min-height: 44px; padding: 0 12px 0 2px; border: 0; border-radius: 24px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.language option { background: light-dark(#fff, #23284a); color: var(--ink); }
+.card .language, dialog .language { align-self: center; }
+.account p { overflow-wrap: anywhere; }
+/* These scripts stack marks above and below the letters, and their words run longer. */
+html:not(:lang(en)) { --tight: 1.3; }
+html:not(:lang(en)) :is(h1, h2, h3, .lines strong, .groups .lines strong, .alarm h2, .sos-panel span strong) { line-height: var(--tight); letter-spacing: 0; }
+html:not(:lang(en)) h1 { font-size: 30px; }
+html:not(:lang(en)) .bar h1 { font-size: 17px; }
+html:not(:lang(en)) .alarm h2 { font-size: 30px; }
+html:not(:lang(en)) button { line-height: 1.25; }
+html:not(:lang(en)) .sharing { flex-wrap: wrap; gap: 8px; }
+html:not(:lang(en)) .sharing p { order: -1; flex: 1 0 100%; }
+html:not(:lang(en)) .sharing .quiet { flex: 1; min-height: 50px; }
+html:not(:lang(en)) .live .tabs button { font-size: 15px; }
+html:not(:lang(en)) .alerts .calling button, html:not(:lang(en)) .alerts .calling a { font-size: 15px; }
+@media (max-width: 479px) { html:not(:lang(en)) .live .tabs svg { display: none; } }
+@media (max-width: 359px) {
+  html:not(:lang(en)) .live .tabs button { font-size: 14px; gap: 4px; }
+  html:not(:lang(en)) .offer > svg { display: none; }
+}
+.title { min-width: 0; }
+.title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

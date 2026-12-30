@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Point } from '../../shared/geo.ts';
+import { t } from './i18n.tsx';
 import { MIN_SEARCH, searchPlaces, type Place } from './places.ts';
 
 const PAUSE_MS = 300;
@@ -51,24 +52,24 @@ export function PlaceField({ value, onChange, onPick, open, setOpen, near, dista
     } else if (event.key === 'Escape') { event.preventDefault(); close(); }
   };
 
-  const status = text.length < MIN_SEARCH ? 'Type 3 or more letters to search for a place.'
-    : !ready ? 'Searching…'
-      : result.failed ? 'Place search isn’t answering. You can still name the stop and place it on the map.'
-        : places.length ? '' : 'No places found. You can still use this name and place it on the map.';
+  const status = text.length < MIN_SEARCH ? t('Type 3 or more letters to search for a place.')
+    : !ready ? t('Searching…')
+      : result.failed ? t('Place search isn’t answering. You can still name the stop and place it on the map.')
+        : places.length ? '' : t('No places found. You can still use this name and place it on the map.');
 
   return (
     <div className="place-field">
-      <label htmlFor="stop-name">Place or name</label>
+      <label htmlFor="stop-name">{t('Place or name')}</label>
       <div className="row">
-        <input id="stop-name" ref={input} value={value} maxLength={40} placeholder="Search, or type a name" autoComplete="off" required
+        <input id="stop-name" ref={input} value={value} maxLength={40} placeholder={t('Search, or type a name')} autoComplete="off" required
           enterKeyHint="done" role="combobox" aria-expanded={open && options > 0} aria-controls="stop-places" aria-autocomplete="list"
           aria-activedescendant={open && active >= 0 ? `stop-place-${active}` : undefined}
           onFocus={() => setOpen(true)} onChange={(e) => { onChange(e.target.value); setOpen(true); }} onKeyDown={onKeyDown} />
-        {open && <button type="button" className="link" onClick={close}>Done</button>}
+        {open && <button type="button" className="link" onClick={close}>{t('Done')}</button>}
       </div>
       {open && (
         <div className="suggestions">
-          <ul id="stop-places" role="listbox" aria-label="Places">
+          <ul id="stop-places" role="listbox" aria-label={t('Places')}>
             {places.map((place, i) => (
               <li key={`${place.lat},${place.lng}`} id={`stop-place-${i}`} role="option" aria-selected={active === i} onClick={() => pick(place)}>
                 <span className="lines"><strong>{place.title}</strong><small>{place.detail}</small></span>
@@ -77,12 +78,12 @@ export function PlaceField({ value, onChange, onPick, open, setOpen, near, dista
             ))}
             {text && (
               <li id={`stop-place-${places.length}`} role="option" aria-selected={active === places.length} onClick={close}>
-                <span className="lines"><strong>Use “{text}” as the name</strong><small>Then place the flag on the map yourself</small></span>
+                <span className="lines"><strong>{t('Use “{name}” as the name', { name: text })}</strong><small>{t('Then place the flag on the map yourself')}</small></span>
               </li>
             )}
           </ul>
           <p className="small" role="status">{status}</p>
-          {places.length > 0 && <p className="credit">Search by Photon, data © OpenStreetMap contributors</p>}
+          {places.length > 0 && <p className="credit">{t('Search by Photon, data © OpenStreetMap contributors')}</p>}
         </div>
       )}
     </div>

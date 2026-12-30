@@ -1,3 +1,4 @@
+import { translated } from './i18n.tsx';
 import type { AlertSubscription, AppConfig, GroupSummary, Invite, Me, NewStop, PositionMessage } from '../../shared/protocol.ts';
 
 export class ApiError extends Error {
@@ -50,4 +51,4 @@ export const api = {
   stopSharing: (groupId: string) => call<void>('DELETE', `/api/groups/${groupId}/share`),
 };
 
-export const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong. Try again.');
+export const messageOf = (error: unknown) => translated(error instanceof Error ? error.message : 'Something went wrong. Try again.');

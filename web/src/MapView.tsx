@@ -6,6 +6,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import type { Point } from '../../shared/geo.ts';
 import type { Position, Stop } from '../../shared/protocol.ts';
 
+import { t } from './i18n.tsx';
+import type { Phrase } from './strings/index.ts';
 import { Icon } from './Icon.tsx';
 import { useDark } from './useDark.ts';
 
@@ -73,7 +75,7 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
   const select = useRef({ person: onSelectPerson, stop: onSelectStop });
   const fitted = useRef(false);
   const [loaded, setLoaded] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Phrase | null>(null);
   select.current = { person: onSelectPerson, stop: onSelectStop };
   centre.current = () => {
     const middle = mapRef.current?.getCenter().wrap();
@@ -148,7 +150,7 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
       const { button, marker } = entry;
       marker.setLngLat([pin.position.lng, pin.position.lat]);
       button.firstElementChild!.textContent = pin.initial;
-      button.ariaLabel = `Show ${pin.name}${pin.sos ? ', SOS' : ''}`;
+      button.ariaLabel = `${t('Show {name}', { name: pin.name })}${pin.sos ? ', SOS' : ''}`;
       button.style.setProperty('--pin', pin.color);
       button.classList.toggle('stale', pin.stale);
       button.classList.toggle('calling', pin.sos);
@@ -220,7 +222,7 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
   return (
     <div className="map" style={{ '--left': `${inset.left}px`, '--bottom': `${inset.bottom}px` } as CSSProperties}>
       <div ref={box} className="map-canvas" />
-      {problem && <p className="map-note" role="status">{problem}</p>}
+      {problem && <p className="map-note" role="status">{t(problem)}</p>}
       {aiming && (
         <div className="aim" aria-hidden="true">
           <svg width="44" height="54" viewBox="0 0 44 54"><path d="M22 53L14 40h16z" fill="#14162B" /><rect x="2" y="2" width="40" height="40" rx="12" fill="#FFD45C" stroke="#14162B" strokeWidth="3" /><path d="M15 33V12h15l-4 5.500 4 5.500H15" fill="#14162B" stroke="#14162B" strokeWidth="2.500" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -228,8 +230,8 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
       )}
       {!aiming && (
         <div className="tools">
-          {you && <button className="round" aria-label="Go to my location" title="Go to my location" onClick={() => mapRef.current?.easeTo({ center: [you.lng, you.lat], zoom: 16 })}><Icon name="locate" /></button>}
-          {(pins.length > 0 || stops.length > 0) && <button className="round" aria-label="Fit everyone" title="Fit everyone" onClick={fitAll}><Icon name="fit" /></button>}
+          {you && <button className="round" aria-label={t('Go to my location')} title={t('Go to my location')} onClick={() => mapRef.current?.easeTo({ center: [you.lng, you.lat], zoom: 16 })}><Icon name="locate" /></button>}
+          {(pins.length > 0 || stops.length > 0) && <button className="round" aria-label={t('Fit everyone')} title={t('Fit everyone')} onClick={fitAll}><Icon name="fit" /></button>}
         </div>
       )}
     </div>

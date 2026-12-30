@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppConfig, Me } from '../../shared/protocol.ts';
+import { LanguagePicker, t, useLang } from './i18n.tsx';
 import { api, messageOf } from './api.ts';
 import { Logo } from './Logo.tsx';
 import { Climb } from './Ridge.tsx';
@@ -24,6 +25,7 @@ function loadGoogle(): Promise<GoogleId> {
 }
 
 export function SignIn({ config, onSignedIn }: { config: AppConfig; onSignedIn: (me: Me) => void }) {
+  const lang = useLang();
   const slot = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
@@ -43,36 +45,37 @@ export function SignIn({ config, onSignedIn }: { config: AppConfig; onSignedIn: 
           api.signInGoogle(credential).then((me) => done.current(me), (e: unknown) => setError(messageOf(e)));
         },
       });
-      google.renderButton(slot.current, { theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'outline' : 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', width: Math.min(340, slot.current.clientWidth) });
-    }, () => { if (live) setError('Google sign-in didn’t load. Check your connection or ad blocker, then reload.'); });
+      google.renderButton(slot.current, { theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'outline' : 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', locale: lang, width: Math.min(340, slot.current.clientWidth) });
+    }, () => { if (live) setError(t('Google sign-in didn’t load. Check your connection or ad blocker, then reload.')); });
     return () => { live = false; };
-  }, [config.googleClientId]);
+  }, [config.googleClientId, lang]);
 
   return (
     <main className="welcome">
       <Climb />
       <div className="wordmark"><Logo size={40} />GeoGang</div>
       <section className="card">
-        <h1>See where your group is</h1>
-        <p>Start a group, share the link, and follow each other live on one map.</p>
+        <h1>{t('See where your group is')}</h1>
+        <p>{t('Start a group, share the link, and follow each other live on one map.')}</p>
         {config.googleClientId && <div ref={slot} className="google" />}
         {config.devLogin && (
           <form onSubmit={(event) => {
             event.preventDefault();
             api.signInDev(name).then(onSignedIn, (e: unknown) => setError(messageOf(e)));
           }}>
-            <label htmlFor="dev-name">Development sign-in: any name</label>
+            <label htmlFor="dev-name">{t('Development sign-in: any name')}</label>
             <div className="row">
               <input id="dev-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required />
-              <button className="dark">Sign in</button>
+              <button className="dark">{t('Sign in')}</button>
             </div>
           </form>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <p className="small">
-          We use your name, email and photo so the group knows who you are. Signing in doesn’t share your location.{' '}
-          <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy policy</a>
+          {t('We use your name, email and photo so the group knows who you are. Signing in doesn’t share your location.')}{' '}
+          <a href={`${import.meta.env.BASE_URL}privacy.html`}>{t('Privacy policy')}</a>
         </p>
+        <LanguagePicker />
       </section>
     </main>
   );

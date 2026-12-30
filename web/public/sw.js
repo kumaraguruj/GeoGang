@@ -68,22 +68,29 @@ self.addEventListener('fetch', (event) => {
   else event.respondWith(caches.open(SHELL).then((cache) => cache.match(request)).then((copy) => copy ?? fetch(request)));
 });
 
-function describe(m) {
-  const time = new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** The page leaves the chosen language's phrases here. Without them, the phrase itself is the English. */
+async function wordsNow() {
+  try { return await (await (await caches.open('words')).match(`${scope}words.json`)).json(); } catch { return { lang: 'en', phrases: {} }; }
+}
+
+function describe(m, { lang, phrases }) {
+  const time = new Date(m.at).toLocaleTimeString(lang === 'en' ? [] : `${lang}-IN-u-nu-latn`, { hour: 'numeric', minute: '2-digit' });
+  const values = { person: m.person, group: m.groupName, stop: m.stop, time };
+  const say = (phrase) => (phrases[phrase] ?? phrase).replace(/\{(\w+)\}/g, (whole, name) => values[name] ?? whole);
   const place = typeof m.lat === 'number' && typeof m.lng === 'number';
   if (m.kind === 'sos') {
     return {
-      title: `SOS: ${m.person} needs help`, tag: `sos-${m.groupId}-${m.userId}`, rings: true, buzz: [600, 150, 600, 150, 600],
-      body: `${m.groupName}, sent at ${time}. ${place ? 'Tap to see where they are.' : 'Their location hasn’t arrived yet.'}`,
-      actions: [...(place ? [{ action: 'directions', title: 'Directions' }] : []), { action: 'quiet', title: 'Stop ringing' }],
+      title: say('SOS: {person} needs help'), tag: `sos-${m.groupId}-${m.userId}`, rings: true, buzz: [600, 150, 600, 150, 600],
+      body: say(place ? '{group}, sent at {time}. Tap to see where they are.' : '{group}, sent at {time}. Their location hasn’t arrived yet.'),
+      actions: [...(place ? [{ action: 'directions', title: say('Directions') }] : []), { action: 'quiet', title: say('Stop ringing') }],
     };
   }
-  if (m.kind === 'safe') return { title: `${m.person} is safe`, tag: `sos-${m.groupId}-${m.userId}`, body: `${m.groupName}. The SOS ended at ${time}.`, buzz: [200] };
-  if (m.kind === 'coming') return { title: `${m.person} is on the way to you`, tag: `coming-${m.groupId}-${m.userId}`, body: `${m.groupName}, at ${time}. Tap to see where they are.`, buzz: [300, 100, 300] };
-  if (m.kind === 'reached') return { title: `${m.person} reached ${m.stop}`, tag: `stop-${m.groupId}-${m.userId}`, body: `${m.groupName}, at ${time}`, buzz: [200, 100, 200] };
+  if (m.kind === 'safe') return { title: say('{person} is safe'), tag: `sos-${m.groupId}-${m.userId}`, body: say('{group}. The SOS ended at {time}.'), buzz: [200] };
+  if (m.kind === 'coming') return { title: say('{person} is on the way to you'), tag: `coming-${m.groupId}-${m.userId}`, body: say('{group}, sent at {time}. Tap to see where they are.'), buzz: [300, 100, 300] };
+  if (m.kind === 'reached') return { title: say('{person} reached {stop}'), tag: `stop-${m.groupId}-${m.userId}`, body: say('{group}, at {time}'), buzz: [200, 100, 200] };
   return {
-    title: 'Test alert: this is how an SOS rings', tag: 'test', rings: true, buzz: [600, 150, 600, 150, 600], body: 'It keeps ringing for about a minute, or until you stop it.',
-    actions: [{ action: 'quiet', title: 'Stop ringing' }],
+    title: say('Test alert: this is how an SOS rings'), tag: 'test', rings: true, buzz: [600, 150, 600, 150, 600], body: say('It keeps ringing for about a minute, or until you stop it.'),
+    actions: [{ action: 'quiet', title: say('Stop ringing') }],
   };
 }
 
@@ -105,7 +112,7 @@ async function isOnScreen(groupId) {
 }
 
 async function ring(m) {
-  const d = describe(m);
+  const d = describe(m, await wordsNow());
   // An open group sounds its own alarm.
   const open = m.kind !== 'test' && await isOnScreen(m.groupId);
   await show(m, d, open);
@@ -144,7 +151,7 @@ self.addEventListener('notificationclick', (event) => {
   const { message } = event.notification.data ?? {};
   event.notification.close();
   if (event.action === 'quiet') {
-    if (message?.kind === 'sos') event.waitUntil(show(message, describe(message), true));
+    if (message?.kind === 'sos') event.waitUntil(wordsNow().then((words) => show(message, describe(message, words), true)));
   } else if (event.action === 'directions') {
     event.waitUntil(self.clients.openWindow(`https://www.google.com/maps/dir/?api=1&destination=${message.lat},${message.lng}`));
   } else event.waitUntil(openGroup(message?.groupId));
