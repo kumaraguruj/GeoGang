@@ -10,7 +10,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { OAuth2Client } from 'google-auth-library';
 import { z } from 'zod';
 import { PLACE_SEARCH_ORIGIN } from '../shared/constants.ts';
-import { createGroupBody, joinBody, shareBody, stopBody, type AppConfig, type Me } from '../shared/protocol.ts';
+import { createGroupBody, joinBody, replyBody, shareBody, stopBody, type AppConfig, type Me } from '../shared/protocol.ts';
 import type { Config } from './config.ts';
 import { AppError, Groups } from './groups.ts';
 import { nodeCrypto } from './node-crypto.ts';
@@ -46,9 +46,10 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
   const groups: Groups = new Groups(data, nodeCrypto(config.sessionSecret), {
     dirty: (tab, delay) => writer.mark(tab, delay),
     groupChanged: (id) => realtime.groupChanged(id),
-    positionChanged: (id, userId, position) => realtime.positionChanged(id, userId, position),
+    positionChanged: (id, userId, position, trip) => realtime.positionChanged(id, userId, position, trip),
     memberRemoved: (id, userId) => realtime.memberRemoved(id, userId),
     arrivalsChanged: (id) => realtime.groupChanged(id),
+    repliesChanged: (id) => realtime.groupChanged(id),
   });
   const writer = new WriteBehind(persistence, (tab) => groups.rows(tab), app.log);
   realtime.groups = groups;
@@ -182,6 +183,11 @@ export async function buildApp({ config, persistence, verifyGoogle, logger = tru
   app.delete('/api/groups/:id/sos/:userId', async (request, reply) => {
     const { id, userId } = memberParams.parse(request.params);
     groups.endSos(currentUser(request).id, id, userId);
+    return reply.code(204).send();
+  });
+  app.post('/api/groups/:id/sos/:userId/reply', async (request, reply) => {
+    const { id, userId } = memberParams.parse(request.params);
+    groups.replySos(currentUser(request).id, id, userId, replyBody.parse(request.body).coming);
     return reply.code(204).send();
   });
   app.post('/api/groups/:id/stops', async (request) => {

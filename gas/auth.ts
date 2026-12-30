@@ -64,6 +64,15 @@ export function newSession(userId: string): string {
   return `${body}|${encode(sign('session', body))}`;
 }
 
+const DAY_MS = 86_400_000;
+
+/** A new session for one that is over a day old, or null. Someone who uses GeoGang at least weekly stays signed in. */
+export function renewSession(token: unknown): string | null {
+  const userId = readSession(token);
+  const expires = Number(String(token).slice(userId.length + 1).split('|')[0]);
+  return expires - Date.now() < WEEK_MS - DAY_MS ? newSession(userId) : null;
+}
+
 /** Returns the user id in a valid session. */
 export function readSession(token: unknown): string {
   if (typeof token === 'string' && token.length < 300) {

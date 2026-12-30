@@ -170,6 +170,8 @@ test('an SOS reaches open phones at once, survives a restart, and ends for every
   await a.state((g) => g.members.length === 2 && sos(g) === 0);
   expect((await call(ravi, 'POST', `/api/groups/${groupId}/sos`)).status).toBe(204);
   await a.state((g) => sos(g) > 0);
+  expect((await call(asha, 'POST', `/api/groups/${groupId}/sos/dev:ravi/reply`, { coming: true })).status).toBe(204);
+  await a.state((g) => g.members.some((m) => m.replies.some((r) => r.userId === 'dev:asha' && r.coming)));
   await app.close();
   expect((await store.load()).SOS).toMatchObject([{ groupId, userId: 'dev:ravi' }]);
   expect((await store.load()).Members.find((m) => m.userId === 'dev:ravi')!.shareUntil).toBeGreaterThan(Date.now() + 7 * 3_600_000);

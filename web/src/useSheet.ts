@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 
 export type Snap = 'peek' | 'half' | 'full';
 const ORDER: Snap[] = ['peek', 'half', 'full'];
@@ -10,6 +10,12 @@ export function useSheet(sheet: RefObject<HTMLElement | null>) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const drag = useRef<{ y: number; height: number; at: number; lastY: number; speed: number; moved: boolean } | null>(null);
   const justDragged = useRef(false);
+
+  // Before the map first fits everyone in view.
+  useLayoutEffect(() => {
+    const element = sheet.current;
+    if (element) setSize({ width: element.offsetWidth, height: element.offsetHeight });
+  }, [sheet]);
 
   // The map keeps its middle in the part the panel leaves free, so it needs the settled size.
   useEffect(() => {

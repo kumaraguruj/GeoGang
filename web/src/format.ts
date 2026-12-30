@@ -26,6 +26,14 @@ export function distanceText(meters: number): string {
   return `${(meters / 1_000).toFixed(meters < 10_000 ? 1 : 0)} km`;
 }
 
+export const tripDistanceText = (meters: number) => (meters < 1_000 ? distanceText(meters) : `${(meters / 1_000).toFixed(1)} km`);
+
+export function durationText(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return 'under 1 min';
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+}
+
 export function agoText(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return 'Just now';

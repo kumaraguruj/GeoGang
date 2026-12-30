@@ -106,7 +106,7 @@ test('a failed save is retried with the newest data', async () => {
 test('timed shares expire, open-ended ones do not, and old positions are deleted', () => {
   let now = 1_000_000;
   const groups = new Groups({ Users: [], Groups: [], Members: [], Stops: [], SOS: [], LastLocations: [] }, nodeCrypto('secret'),
-    { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {}, arrivalsChanged() {} }, () => now);
+    { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {}, arrivalsChanged() {}, repliesChanged() {} }, () => now);
   for (const id of ['a', 'b']) groups.signIn({ id, name: id, email: '', photoUrl: '' });
   const { groupId, code } = groups.create('a', 'Trip', false);
   groups.join('b', code);

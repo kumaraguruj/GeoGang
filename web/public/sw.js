@@ -1,11 +1,72 @@
-/* Rings this phone while GeoGang is closed. Messages are AlertMessage in shared/protocol.ts. */
+/* Opens GeoGang without a signal, and rings this phone while GeoGang is closed. Messages are AlertMessage in shared/protocol.ts. */
+// vite.pages.config.ts fills these two in.
+const VERSION = 'dev';
+const FILES = [];
 const RINGS = 10;
 const RING_GAP_MS = 5_000;
 const scope = self.registration.scope;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+const SHELL = `shell-${VERSION}`;
+const MAP = 'map-1';
+const MAP_HOST = 'tiles.openfreemap.org';
+const MAX_MAP_FILES = 1_500;
+const PATIENCE_MS = 4_000;
+
+async function keepShell() {
+  const cache = await caches.open(SHELL);
+  await cache.addAll([new Request(scope, { cache: 'reload' }), ...[...FILES, 'icon-192.png', 'badge-96.png', 'favicon.svg', 'manifest.webmanifest'].map((file) => scope + file)]);
+}
+async function dropOldShells() {
+  for (const name of await caches.keys()) if (name.startsWith('shell-') && name !== SHELL) await caches.delete(name);
+}
+self.addEventListener('install', (event) => { self.skipWaiting(); event.waitUntil(keepShell()); });
+self.addEventListener('activate', (event) => event.waitUntil(Promise.all([dropOldShells(), self.clients.claim()])));
+
+/** The network's answer, or the kept copy if the network fails or is too slow. */
+async function networkFirst(request, kept, keep) {
+  const network = fetch(request).then((response) => { if (response.ok) keep?.(response.clone()); return response; });
+  const slow = wait(PATIENCE_MS).then(kept);
+  try { return await Promise.race([network, slow.then((copy) => copy ?? network)]); } catch (error) {
+    const copy = await kept();
+    if (copy) return copy;
+    throw error;
+  }
+}
+
+let mapFilesAdded = 0;
+async function keepMapFile(key, response) {
+  try {
+    const cache = await caches.open(MAP);
+    await cache.put(key, response);
+    mapFilesAdded += 1;
+    if (mapFilesAdded % 100 !== 1) return;
+    const keys = await cache.keys();
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_MAP_FILES))) await cache.delete(old);
+  } catch { /* Out of space. The map still works online. */ }
+}
+/** Parts of the map this phone has shown before stay available. */
+async function mapFile(request) {
+  // The address of a map square includes the date of the map data. Without it, an older copy still matches.
+  const key = request.url.replace(/(\/planet)\/[^/]+(\/\d+\/\d+\/\d+)/, '$1$2');
+  const kept = async () => (await caches.open(MAP)).match(key);
+  if (/\/styles\/|\/planet$|\.json$/.test(new URL(request.url).pathname)) return networkFirst(request, kept, (copy) => void keepMapFile(key, copy));
+  const copy = await kept();
+  if (copy) return copy;
+  const response = await fetch(request);
+  if (response.ok) void keepMapFile(key, response.clone());
+  return response;
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET' || VERSION === 'dev') return;
+  const url = new URL(request.url);
+  if (url.host === MAP_HOST) { event.respondWith(mapFile(request)); return; }
+  if (!request.url.startsWith(scope) || url.pathname.endsWith('/privacy.html')) return;
+  if (request.mode === 'navigate') event.respondWith(networkFirst(request, async () => (await caches.open(SHELL)).match(scope)));
+  else event.respondWith(caches.open(SHELL).then((cache) => cache.match(request)).then((copy) => copy ?? fetch(request)));
+});
 
 function describe(m) {
   const time = new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -18,6 +79,7 @@ function describe(m) {
     };
   }
   if (m.kind === 'safe') return { title: `${m.person} is safe`, tag: `sos-${m.groupId}-${m.userId}`, body: `${m.groupName}. The SOS ended at ${time}.`, buzz: [200] };
+  if (m.kind === 'coming') return { title: `${m.person} is on the way to you`, tag: `coming-${m.groupId}-${m.userId}`, body: `${m.groupName}, at ${time}. Tap to see where they are.`, buzz: [300, 100, 300] };
   if (m.kind === 'reached') return { title: `${m.person} reached ${m.stop}`, tag: `stop-${m.groupId}-${m.userId}`, body: `${m.groupName}, at ${time}`, buzz: [200, 100, 200] };
   return {
     title: 'Test alert: this is how an SOS rings', tag: 'test', rings: true, buzz: [600, 150, 600, 150, 600], body: 'It keeps ringing for about a minute, or until you stop it.',

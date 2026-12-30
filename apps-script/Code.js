@@ -71,7 +71,7 @@ var GeoGang = (() => {
   var SOON = 500;
   var LOCATIONS_EVERY = 3e4;
   var Groups = class {
-    constructor(data, crypto, events, now = Date.now, arrivals = []) {
+    constructor(data, crypto, events, now = Date.now, live = {}) {
       __publicField(this, "crypto", crypto);
       __publicField(this, "events", events);
       __publicField(this, "now", now);
@@ -84,6 +84,9 @@ var GeoGang = (() => {
       __publicField(this, "sos", /* @__PURE__ */ new Map());
       /** Group, then person. Kept in memory only, because it says where people have been. */
       __publicField(this, "arrivals", /* @__PURE__ */ new Map());
+      /** Group, then the person who answered. In memory only: it matters while the SOS is on. */
+      __publicField(this, "replies", /* @__PURE__ */ new Map());
+      __publicField(this, "trips", /* @__PURE__ */ new Map());
       for (const user of data.Users) this.users.set(user.userId, user);
       for (const group of data.Groups) {
         this.groups.set(group.groupId, group);
@@ -92,6 +95,8 @@ var GeoGang = (() => {
         this.stops.set(group.groupId, /* @__PURE__ */ new Map());
         this.arrivals.set(group.groupId, /* @__PURE__ */ new Map());
         this.sos.set(group.groupId, /* @__PURE__ */ new Map());
+        this.replies.set(group.groupId, /* @__PURE__ */ new Map());
+        this.trips.set(group.groupId, /* @__PURE__ */ new Map());
       }
       for (const stop of data.Stops) this.stops.get(stop.groupId)?.set(stop.stopId, stop);
       for (const m of data.Members) {
@@ -103,7 +108,9 @@ var GeoGang = (() => {
       for (const { groupId, userId, startedAt } of data.SOS) {
         if (this.members.get(groupId)?.has(userId)) this.sos.get(groupId)?.set(userId, startedAt);
       }
-      for (const { groupId, userId, reached } of arrivals) this.arrivals.get(groupId)?.set(userId, reached);
+      for (const { groupId, userId, reached } of live.arrivals ?? []) this.arrivals.get(groupId)?.set(userId, reached);
+      for (const { groupId, userId, replies: given } of live.replies ?? []) this.replies.get(groupId)?.set(userId, given);
+      for (const { groupId, userId, trip } of live.trips ?? []) this.trips.get(groupId)?.set(userId, trip);
     }
     rows(tab) {
       switch (tab) {
@@ -118,7 +125,7 @@ var GeoGang = (() => {
         case "SOS":
           return [...this.sos].flatMap(([groupId, byUser]) => [...byUser].map(([userId, startedAt]) => ({ groupId, userId, startedAt })));
         case "LastLocations":
-          return [...this.positions].flatMap(([groupId, byUser]) => [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
+          return [...this.positions].flatMap(([groupId, byUser]) => [...byUser].map(([userId, { lat, lng, accuracy, updatedAt }]) => ({ groupId, userId, lat, lng, accuracy, updatedAt })));
       }
     }
     signIn(profile) {
@@ -165,6 +172,8 @@ var GeoGang = (() => {
       this.stops.set(groupId, /* @__PURE__ */ new Map());
       this.arrivals.set(groupId, /* @__PURE__ */ new Map());
       this.sos.set(groupId, /* @__PURE__ */ new Map());
+      this.replies.set(groupId, /* @__PURE__ */ new Map());
+      this.trips.set(groupId, /* @__PURE__ */ new Map());
       this.events.dirty("Members", SOON);
       return this.newCode(userId, groupId);
     }
@@ -225,11 +234,15 @@ var GeoGang = (() => {
         this.arrivals.delete(groupId);
         if (this.sos.get(groupId)?.size) this.events.dirty("SOS", 0);
         this.sos.delete(groupId);
+        this.replies.delete(groupId);
+        this.trips.delete(groupId);
         this.events.dirty("Groups", 0);
       } else {
         all.delete(userId);
         this.positions.get(groupId).delete(userId);
         this.arrivals.get(groupId).delete(userId);
+        this.replies.get(groupId).delete(userId);
+        this.trips.get(groupId).delete(userId);
         if (this.sos.get(groupId).delete(userId)) this.events.dirty("SOS", 0);
       }
       this.events.dirty("Members", 0);
@@ -247,14 +260,15 @@ var GeoGang = (() => {
       this.events.groupChanged(groupId);
     }
     /** Returns false when the sender isn't sharing, so the position is dropped. */
-    updatePosition(userId, groupId, at) {
+    updatePosition(userId, groupId, at, trip = null) {
       const member = this.members.get(groupId)?.get(userId);
       if (!member || member.status !== "active" || member.shareUntil <= this.now()) return false;
       const previous = this.positions.get(groupId).get(userId);
-      const position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now() };
+      const position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now(), ...at.battery === void 0 ? {} : { battery: at.battery } };
       this.positions.get(groupId).set(userId, position);
       this.events.dirty("LastLocations", LOCATIONS_EVERY);
-      this.events.positionChanged(groupId, userId, position);
+      if (trip) this.trips.get(groupId).set(userId, trip);
+      this.events.positionChanged(groupId, userId, position, trip);
       this.checkStops(groupId, userId, previous, position);
       return true;
     }
@@ -274,6 +288,24 @@ var GeoGang = (() => {
       }
       this.events.groupChanged(groupId);
       return isNew;
+    }
+    /** Tells the sender that this person has seen the SOS, or is on the way. Returns true when they have just said they're coming. */
+    replySos(userId, groupId, senderId, coming) {
+      this.activeMember(userId, groupId);
+      const sosAt = this.sosAt(groupId, senderId);
+      if (!sosAt || senderId === userId) throw new AppError(409, "This SOS has ended.");
+      const given = this.replies.get(groupId).get(userId) ?? {};
+      const before = given[senderId]?.sosAt === sosAt ? given[senderId] : null;
+      if (before?.coming === coming) return false;
+      given[senderId] = { sosAt, coming, at: this.now() };
+      this.replies.get(groupId).set(userId, given);
+      this.events.repliesChanged(groupId, userId, given);
+      return coming;
+    }
+    /** When this person sent an SOS that is still on, or 0. */
+    sosAt(groupId, userId) {
+      const at = this.sos.get(groupId).get(userId) ?? 0;
+      return this.now() - at <= SOS_LIFETIME_MS ? at : 0;
     }
     /** The sender ends an SOS. The owner can too, in case the sender's phone has died. */
     endSos(actorId, groupId, userId) {
@@ -369,7 +401,12 @@ var GeoGang = (() => {
             photoUrl: user.photoUrl,
             owner: m.role === "owner",
             sharing,
-            sosAt: now - (this.sos.get(groupId).get(m.userId) ?? -Infinity) <= SOS_LIFETIME_MS ? this.sos.get(groupId).get(m.userId) : 0,
+            trip: this.trips.get(groupId).get(m.userId) ?? null,
+            sosAt: this.sosAt(groupId, m.userId),
+            replies: [...this.replies.get(groupId)].flatMap(([who, given]) => {
+              const reply = given[m.userId];
+              return reply && reply.sosAt === this.sosAt(groupId, m.userId) ? [{ userId: who, coming: reply.coming, at: reply.at }] : [];
+            }).sort((a, b) => a.at - b.at),
             position: sharing ? this.positions.get(groupId).get(m.userId) ?? null : null
           };
         }),
@@ -491,6 +528,12 @@ var GeoGang = (() => {
   function newSession(userId) {
     const body = `${userId}|${Date.now() + WEEK_MS}`;
     return `${body}|${encode(sign("session", body))}`;
+  }
+  var DAY_MS = 864e5;
+  function renewSession(token) {
+    const userId = readSession(token);
+    const expires = Number(String(token).slice(userId.length + 1).split("|")[0]);
+    return expires - Date.now() < WEEK_MS - DAY_MS ? newSession(userId) : null;
   }
   function readSession(token) {
     if (typeof token === "string" && token.length < 300) {
@@ -4369,25 +4412,40 @@ var GeoGang = (() => {
   }
   var positionKey = (groupId, userId) => `at:${groupId}:${userId}`;
   var reachedKey = (groupId, userId) => `reached:${groupId}:${userId}`;
+  var repliesKey = (groupId, userId) => `replies:${groupId}:${userId}`;
+  var tripKey = (groupId, userId) => `trip:${groupId}:${userId}`;
+  var liveKeys = (groupId, userId) => [positionKey(groupId, userId), reachedKey(groupId, userId), repliesKey(groupId, userId), tripKey(groupId, userId)];
   function readLive(groupId, userIds) {
-    const keys = userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]);
+    const keys = userIds.flatMap((id) => liveKeys(groupId, id));
     const found = keys.length ? cache().getAll(keys) : {};
     const positions = [];
     const arrivals = [];
+    const trips = [];
+    const replies = [];
     for (const userId of userIds) {
+      const trip = found[tripKey(groupId, userId)];
+      if (trip) trips.push({ groupId, userId, trip: JSON.parse(trip) });
+      const answers = found[repliesKey(groupId, userId)];
+      if (answers) replies.push({ groupId, userId, replies: JSON.parse(answers) });
       const position = found[positionKey(groupId, userId)];
       const reached = found[reachedKey(groupId, userId)];
       if (position) positions.push({ groupId, userId, ...JSON.parse(position) });
       if (reached) arrivals.push({ groupId, userId, reached: JSON.parse(reached) });
     }
-    return { positions, arrivals };
+    return { positions, arrivals, replies, trips };
   }
   function writeReached(groupId, userId, reached) {
     const recent = Object.entries(reached).filter(([, at]) => Date.now() - at <= ARRIVAL_LIFETIME_MS);
     cache().put(reachedKey(groupId, userId), JSON.stringify(Object.fromEntries(recent)), MAX_CACHE_SECONDS);
   }
   function forgetPeople(groupId, userIds) {
-    if (userIds.length) cache().removeAll(userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]));
+    if (userIds.length) cache().removeAll(userIds.flatMap((id) => liveKeys(groupId, id)));
+  }
+  function writeReplies(groupId, userId, replies) {
+    cache().put(repliesKey(groupId, userId), JSON.stringify(replies), MAX_CACHE_SECONDS);
+  }
+  function writeTrip(groupId, userId, trip) {
+    cache().put(tripKey(groupId, userId), JSON.stringify(trip), MAX_CACHE_SECONDS);
   }
   function writePosition(groupId, userId, position, shareUntil) {
     const seconds = Math.min(MAX_CACHE_SECONDS, Math.ceil((shareUntil - position.updatedAt) / 1e3));
@@ -4458,7 +4516,7 @@ var GeoGang = (() => {
       if (!phones.length) return 0;
       const keys = senderKeys();
       const encrypt = encryptor(randomBytes);
-      const urgent = message.kind === "sos" || message.kind === "test";
+      const urgent = message.kind === "sos" || message.kind === "coming" || message.kind === "test";
       const token = (origin) => {
         const saved = cache2().get(`push-token:${origin}`);
         if (saved) return saved;
@@ -4504,6 +4562,7 @@ var GeoGang = (() => {
   }, positionChanged() {
   }, memberRemoved() {
   }, arrivalsChanged() {
+  }, repliesChanged() {
   } };
   function text(body, key, max, problem) {
     const value = body[key];
@@ -4513,10 +4572,15 @@ var GeoGang = (() => {
   var groupIdIn = (body) => text(body, "groupId", 36, "Group not found.");
   var userIdIn = (body) => text(body, "userId", 100, "Person not found.");
   function positionIn(value) {
-    const { lat, lng, accuracy } = value ?? {};
+    const { lat, lng, accuracy, battery } = value ?? {};
     const within = (n, min, max) => typeof n === "number" && n >= min && n <= max;
     if (!within(lat, -90, 90) || !within(lng, -180, 180) || !within(accuracy, 0, 1e5)) throw new AppError(400, "That position is not valid.");
-    return { lat, lng, accuracy };
+    return { lat, lng, accuracy, ...within(battery, 0, 100) ? { battery: Math.round(battery) } : {} };
+  }
+  function tripIn(value) {
+    const { meters, seconds, movingSeconds } = value ?? {};
+    const amount = (n, max) => typeof n === "number" && n >= 0 && n <= max;
+    return amount(meters, 1e7) && amount(seconds, 5e6) && amount(movingSeconds, 5e6) ? { meters, seconds, movingSeconds } : null;
   }
   function change(work) {
     return withLock(() => {
@@ -4531,9 +4595,12 @@ var GeoGang = (() => {
   }
   var peopleIn = (data, groupId) => data.Members.filter((m) => m.groupId === groupId).map((m) => m.userId);
   function tellGroup(from, groupId, userId, about) {
+    const others = readCached().Members.filter((m) => m.groupId === groupId && m.status === "active" && m.userId !== from).map((m) => m.userId);
+    tellPeople(others, groupId, userId, about);
+  }
+  function tellPeople(to, groupId, userId, about) {
     const data = readCached();
-    const others = data.Members.filter((m) => m.groupId === groupId && m.status === "active" && m.userId !== from).map((m) => m.userId);
-    alertPeople(others, {
+    alertPeople(to, {
       ...about,
       groupId,
       userId,
@@ -4544,8 +4611,8 @@ var GeoGang = (() => {
   function sync(userId, body) {
     const groupId = groupIdIn(body);
     const data = readCached();
-    const { positions, arrivals } = readLive(groupId, peopleIn(data, groupId));
-    const before = { ...arrivals.find((a) => a.userId === userId)?.reached };
+    const { positions, ...live } = readLive(groupId, peopleIn(data, groupId));
+    const before = { ...live.arrivals.find((a) => a.userId === userId)?.reached };
     const newlyReached = [];
     const groups = new Groups({ ...data, LastLocations: positions }, scriptCrypto, {
       ...quiet,
@@ -4556,14 +4623,15 @@ var GeoGang = (() => {
           if (stop.groupId === id && at !== void 0 && at !== before[stop.stopId]) newlyReached.push({ stop: stop.name, at });
         }
       },
-      positionChanged: (id, who, position) => {
+      positionChanged: (id, who, position, trip) => {
+        if (trip) writeTrip(id, who, trip);
         writePosition(id, who, position, data.Members.find((m) => m.groupId === id && m.userId === who).shareUntil);
       }
-    }, Date.now, arrivals);
+    }, Date.now, live);
     const membership = groups.membership(userId, groupId);
     if (!membership) return { type: "removed" };
     if (membership.status === "pending") return { type: "pending", groupName: membership.groupName };
-    if (body.position) groups.updatePosition(userId, groupId, positionIn(body.position));
+    if (body.position) groups.updatePosition(userId, groupId, positionIn(body.position), tripIn(body.trip));
     for (const reached of newlyReached) tellGroup(userId, groupId, userId, { kind: "reached", ...reached });
     const group = groups.stateFor(userId, groupId);
     const able = peopleWithAlerts();
@@ -4587,8 +4655,11 @@ var GeoGang = (() => {
       return { groups, me };
     };
     switch (body.action) {
-      case "sync":
-        return sync(userId, body);
+      case "sync": {
+        const message = sync(userId, body);
+        const token = message.type === "state" ? renewSession(body.token) : null;
+        return token ? { ...message, token } : message;
+      }
       case "me":
         return viewer().me;
       case "groups":
@@ -4643,6 +4714,14 @@ var GeoGang = (() => {
       case "endSos": {
         const [groupId, about] = [groupIdIn(body), userIdIn(body)];
         if (change((groups) => groups.endSos(userId, groupId, about))) tellGroup(userId, groupId, about, { kind: "safe", at: Date.now() });
+        return null;
+      }
+      case "replySos": {
+        const [groupId, sender] = [groupIdIn(body), userIdIn(body)];
+        const data = readCached();
+        const { replies } = readLive(groupId, [userId]);
+        const groups = new Groups({ ...data, LastLocations: [] }, scriptCrypto, { ...quiet, repliesChanged: writeReplies }, Date.now, { replies });
+        if (groups.replySos(userId, groupId, sender, body.coming === true)) tellPeople([sender], groupId, userId, { kind: "coming", at: Date.now() });
         return null;
       }
       case "alertsKey":

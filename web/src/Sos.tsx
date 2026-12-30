@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { metersBetween, type Point } from '../../shared/geo.ts';
-import type { GroupState, Member, PositionMessage } from '../../shared/protocol.ts';
+import type { GroupState, Member, PositionMessage, SosReply } from '../../shared/protocol.ts';
 import { api, ApiError, messageOf } from './api.ts';
 import { agoText, distanceText } from './format.ts';
+import { batteryPercent } from './battery.ts';
 import { Icon } from './Icon.tsx';
 import { siren } from './sound.ts';
 import type { LocationProblem } from './useLocationSender.ts';
@@ -26,7 +27,8 @@ export function useSos(group: GroupState | null) {
     let timer: ReturnType<typeof setTimeout>;
     const attempt = async () => {
       try {
-        await api.startSos(groupId, hereRef.current);
+        const battery = batteryPercent();
+        await api.startSos(groupId, hereRef.current && { ...hereRef.current, ...(battery === undefined ? {} : { battery }) });
         if (!stopped) { setSending(false); setTrouble(''); }
       } catch (error) {
         if (stopped) return;
@@ -54,6 +56,13 @@ export type SosControl = ReturnType<typeof useSos>;
 export function SosButton({ sos }: { sos: SosControl }) {
   const on = sos.active || sos.sending;
   return <button className={on ? 'sos on-now' : 'sos'} aria-label={on ? 'Your SOS is on. Open' : 'SOS: get help'} onClick={sos.show}>SOS</button>;
+}
+
+/** "On the way: Ranga. Seen by Vipin." */
+export function repliesText(replies: SosReply[], nameOf: (id: string) => string): string {
+  const names = (coming: boolean) => replies.filter((r) => r.coming === coming).map((r) => nameOf(r.userId)).join(', ');
+  const [coming, seen] = [names(true), names(false)];
+  return [coming && `On the way: ${coming}.`, seen && `Seen by ${seen}.`].filter(Boolean).join(' ') || 'No answer yet.';
 }
 
 interface PanelProps { group: GroupState; sos: SosControl; here: PositionMessage | null; problem: LocationProblem }
@@ -88,6 +97,15 @@ export function SosPanel({ group, sos, here: watched, problem }: PanelProps) {
         <button className="round flat" aria-label="Close" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </div>
       <a className="call" href={`tel:${EMERGENCY}`}><Icon name="phone" size={28} /><span><strong>Call {EMERGENCY}</strong><small>Police, fire and ambulance in India</small></span></a>
+      {sos.active && (
+        <ul className="answers" aria-label="Answers to your SOS" aria-live="polite">
+          {you.replies.length ? [...you.replies].sort((a, b) => Number(b.coming) - Number(a.coming)).map((r) => {
+            const person = group.members.find((m) => m.id === r.userId);
+            const away = here && person?.position ? distanceText(metersBetween(here, person.position)) : '';
+            return <li key={r.userId} className={r.coming ? 'coming' : ''}><strong>{person?.name ?? 'Someone'}</strong><span>{r.coming ? `On the way${away && `, ${away} away`}` : 'Has seen it'}</span></li>;
+          }) : <li>No answer yet</li>}
+        </ul>
+      )}
       {sos.active ? (
         <p>Everyone who has this group open gets an alarm and can see where you are. {closed}</p>
       ) : (
@@ -117,18 +135,39 @@ export function SosPanel({ group, sos, here: watched, problem }: PanelProps) {
 const alarmId = (m: Member) => `${m.id}|${m.sosAt}`;
 
 /** Everyone else's active SOS, and whether this phone has answered it. */
-export function useAlarms(groupId: string, group: GroupState | null) {
+export function useAlarms(groupId: string, group: GroupState | null, fresh: boolean) {
   const key = `geogang.sos.${groupId}`;
   const [answered, setAnswered] = useState<string[]>(() => {
     try { const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]'); return Array.isArray(saved) ? saved.map(String) : []; } catch { return []; }
   });
   const calling = group ? group.members.filter((m) => m.sosAt > 0 && m.id !== group.youId) : [];
-  const ringing = calling.find((m) => !answered.includes(alarmId(m))) ?? null;
+  // What this phone saved earlier may be over by now, so ring only for what the server has just said.
+  const ringing = (fresh && calling.find((m) => !answered.includes(alarmId(m)))) || null;
   const answer = (m: Member) => setAnswered((now) => {
     const next = [...now, alarmId(m)].slice(-50);
     try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* It may ring again after a reload. */ }
     return next;
   });
+  /** The latest answer per person, by who sent the SOS. Shown at once, and sent as soon as there is a signal. */
+  const [mine, setMine] = useState<Record<string, { id: string; coming: boolean }>>({});
+  const latest = useRef(mine);
+  const active = useRef<string[]>([]);
+  active.current = calling.map(alarmId);
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
+  const reply = (m: Member, coming: boolean) => {
+    const answerNow = { id: alarmId(m), coming };
+    latest.current = { ...latest.current, [m.id]: answerNow };
+    setMine(latest.current);
+    const attempt = () => {
+      if (gone.current || latest.current[m.id] !== answerNow || !active.current.includes(answerNow.id)) return;
+      api.replySos(groupId, m.id, coming).catch((error: unknown) => {
+        if (!(error instanceof ApiError) || error.status === 0 || error.status === 429 || error.status >= 500) setTimeout(attempt, RETRY_MS);
+      });
+    };
+    attempt();
+  };
+  const isComing = (m: Member) => (mine[m.id]?.id === alarmId(m) ? mine[m.id]!.coming : m.replies.some((r) => r.userId === group?.youId && r.coming));
   const isRinging = ringing !== null;
   useEffect(() => {
     if (!isRinging) return;
@@ -136,19 +175,19 @@ export function useAlarms(groupId: string, group: GroupState | null) {
     const timer = setInterval(siren, SIREN_MS);
     return () => { clearInterval(timer); navigator.vibrate?.(0); };
   }, [isRinging]);
-  return { calling, ringing, answer };
+  return { calling, ringing, answer, reply, isComing };
 }
 
 export const directionsTo = (point: Point) => `https://www.google.com/maps/dir/?api=1&destination=${point.lat},${point.lng}`;
 
-interface AlarmProps { person: Member; you: Member; now: number; onAnswer: () => void }
+interface AlarmProps { person: Member; you: Member; now: number; onAnswer: (coming: boolean) => void }
 
 export function SosAlarm({ person, you, now, onAnswer }: AlarmProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const { position } = person;
   return (
-    <dialog ref={dialog} role="alertdialog" className="alarm" aria-labelledby="alarm-title" aria-describedby="alarm-text" onCancel={(e) => { e.preventDefault(); onAnswer(); }}>
+    <dialog ref={dialog} role="alertdialog" className="alarm" aria-labelledby="alarm-title" aria-describedby="alarm-text" onCancel={(e) => { e.preventDefault(); onAnswer(false); }}>
       <Icon name="siren" size={56} />
       <h2 id="alarm-title">{person.name} needs help</h2>
       <p id="alarm-text">
@@ -157,9 +196,9 @@ export function SosAlarm({ person, you, now, onAnswer }: AlarmProps) {
           ? ` ${you.position ? `${distanceText(metersBetween(you.position, position))} from you. ` : ''}Location from ${agoText(Math.max(0, now - position.updatedAt)).toLowerCase()}, accurate to ${position.accuracy} m.`
           : ' Their location hasn’t arrived yet.'}
       </p>
-      <button className="answer" autoFocus onClick={onAnswer}>{position ? 'Stop the alarm and show me where' : 'Stop the alarm'}</button>
-      {position && <a className="ghost" href={directionsTo(position)} target="_blank" rel="noopener noreferrer" onClick={onAnswer}>Get directions</a>}
-      <a className="ghost" href={`tel:${EMERGENCY}`} onClick={onAnswer}>Call {EMERGENCY}</a>
+      <button className="answer" autoFocus onClick={() => onAnswer(true)}>I’m coming</button>
+      <button className="ghost" onClick={() => onAnswer(false)}>{position ? 'Stop the alarm and show me where' : 'Stop the alarm'}</button>
+      <a className="ghost" href={`tel:${EMERGENCY}`} onClick={() => onAnswer(false)}>Call {EMERGENCY}</a>
     </dialog>
   );
 }

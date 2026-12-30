@@ -68,7 +68,7 @@ export function alertPeople(userIds: string[], message: AlertMessage, onlyEndpoi
     if (!phones.length) return 0;
     const keys = senderKeys();
     const encrypt = encryptor(randomBytes);
-    const urgent = message.kind === 'sos' || message.kind === 'test';
+    const urgent = message.kind === 'sos' || message.kind === 'coming' || message.kind === 'test';
     const token = (origin: string) => {
       const saved = cache().get(`push-token:${origin}`);
       if (saved) return saved;

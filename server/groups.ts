@@ -1,6 +1,6 @@
 import { ARRIVAL_LIFETIME_MS, FOREVER, MAX_STOPS, SOS_LIFETIME_MS, SOS_SHARE_MS } from '../shared/constants.ts';
 import { metersToPath } from '../shared/geo.ts';
-import type { GroupState, GroupSummary, Invite, Me, NewStop, Position } from '../shared/protocol.ts';
+import type { GroupState, GroupSummary, Invite, Me, NewStop, Position, Trip } from '../shared/protocol.ts';
 import type { Row, Snapshot, TabName } from './tables.ts';
 
 const HOUR = 3_600_000;
@@ -27,12 +27,23 @@ export class AppError extends Error {
 export interface GroupEvents {
   dirty(tab: TabName, delayMs: number): void;
   groupChanged(groupId: string): void;
-  positionChanged(groupId: string, userId: string, position: Position): void;
+  positionChanged(groupId: string, userId: string, position: Position, trip: Trip | null): void;
   memberRemoved(groupId: string, userId: string): void;
   /** `reached` is everything this person has reached: stop id to time. */
   arrivalsChanged(groupId: string, userId: string, reached: Reached): void;
+  /** `replies` is every SOS answer this person has given. */
+  repliesChanged(groupId: string, userId: string, replies: Replies): void;
 }
 export type Reached = Record<string, number>;
+/** One person's answers: who sent the SOS, to the answer. `sosAt` ties it to that one SOS. */
+export type Replies = Record<string, { sosAt: number; coming: boolean; at: number }>;
+
+/** What the Sheet doesn't hold, because it is short-lived or says where people have been. */
+export interface Live {
+  arrivals: { groupId: string; userId: string; reached: Reached }[];
+  replies: { groupId: string; userId: string; replies: Replies }[];
+  trips: { groupId: string; userId: string; trip: Trip }[];
+}
 
 type User = Row<'Users'>;
 type Group = Row<'Groups'>;
@@ -57,9 +68,13 @@ export class Groups {
   /** Group, then person. Kept in memory only, because it says where people have been. */
   private readonly arrivals = new Map<string, Map<string, Reached>>();
 
+  /** Group, then the person who answered. In memory only: it matters while the SOS is on. */
+  private readonly replies = new Map<string, Map<string, Replies>>();
+  private readonly trips = new Map<string, Map<string, Trip>>();
+
   constructor(
     data: Snapshot, private readonly crypto: GroupCrypto, private readonly events: GroupEvents,
-    private readonly now: () => number = Date.now, arrivals: { groupId: string; userId: string; reached: Reached }[] = [],
+    private readonly now: () => number = Date.now, live: Partial<Live> = {},
   ) {
     for (const user of data.Users) this.users.set(user.userId, user);
     for (const group of data.Groups) {
@@ -69,6 +84,8 @@ export class Groups {
       this.stops.set(group.groupId, new Map());
       this.arrivals.set(group.groupId, new Map());
       this.sos.set(group.groupId, new Map());
+      this.replies.set(group.groupId, new Map());
+      this.trips.set(group.groupId, new Map());
     }
     for (const stop of data.Stops) this.stops.get(stop.groupId)?.set(stop.stopId, stop);
     for (const m of data.Members) {
@@ -80,7 +97,9 @@ export class Groups {
     for (const { groupId, userId, startedAt } of data.SOS) {
       if (this.members.get(groupId)?.has(userId)) this.sos.get(groupId)?.set(userId, startedAt);
     }
-    for (const { groupId, userId, reached } of arrivals) this.arrivals.get(groupId)?.set(userId, reached);
+    for (const { groupId, userId, reached } of live.arrivals ?? []) this.arrivals.get(groupId)?.set(userId, reached);
+    for (const { groupId, userId, replies: given } of live.replies ?? []) this.replies.get(groupId)?.set(userId, given);
+    for (const { groupId, userId, trip } of live.trips ?? []) this.trips.get(groupId)?.set(userId, trip);
   }
 
   rows(tab: TabName): Snapshot[TabName] {
@@ -93,7 +112,7 @@ export class Groups {
         return [...this.sos].flatMap(([groupId, byUser]) => [...byUser].map(([userId, startedAt]) => ({ groupId, userId, startedAt })));
       case 'LastLocations':
         return [...this.positions].flatMap(([groupId, byUser]) =>
-          [...byUser].map(([userId, position]) => ({ groupId, userId, ...position })));
+          [...byUser].map(([userId, { lat, lng, accuracy, updatedAt }]) => ({ groupId, userId, lat, lng, accuracy, updatedAt })));
     }
   }
 
@@ -135,6 +154,8 @@ export class Groups {
     this.stops.set(groupId, new Map());
     this.arrivals.set(groupId, new Map());
     this.sos.set(groupId, new Map());
+    this.replies.set(groupId, new Map());
+    this.trips.set(groupId, new Map());
     this.events.dirty('Members', SOON);
     return this.newCode(userId, groupId);
   }
@@ -195,11 +216,15 @@ export class Groups {
       this.arrivals.delete(groupId);
       if (this.sos.get(groupId)?.size) this.events.dirty('SOS', 0);
       this.sos.delete(groupId);
+      this.replies.delete(groupId);
+      this.trips.delete(groupId);
       this.events.dirty('Groups', 0);
     } else {
       all.delete(userId);
       this.positions.get(groupId)!.delete(userId);
       this.arrivals.get(groupId)!.delete(userId);
+      this.replies.get(groupId)!.delete(userId);
+      this.trips.get(groupId)!.delete(userId);
       if (this.sos.get(groupId)!.delete(userId)) this.events.dirty('SOS', 0);
     }
     this.events.dirty('Members', 0);
@@ -220,14 +245,15 @@ export class Groups {
   }
 
   /** Returns false when the sender isn't sharing, so the position is dropped. */
-  updatePosition(userId: string, groupId: string, at: Omit<Position, 'updatedAt'>): boolean {
+  updatePosition(userId: string, groupId: string, at: Omit<Position, 'updatedAt'>, trip: Trip | null = null): boolean {
     const member = this.members.get(groupId)?.get(userId);
     if (!member || member.status !== 'active' || member.shareUntil <= this.now()) return false;
     const previous = this.positions.get(groupId)!.get(userId);
-    const position: Position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now() };
+    const position: Position = { lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracy), updatedAt: this.now(), ...(at.battery === undefined ? {} : { battery: at.battery }) };
     this.positions.get(groupId)!.set(userId, position);
     this.events.dirty('LastLocations', LOCATIONS_EVERY);
-    this.events.positionChanged(groupId, userId, position);
+    if (trip) this.trips.get(groupId)!.set(userId, trip);
+    this.events.positionChanged(groupId, userId, position, trip);
     this.checkStops(groupId, userId, previous, position);
     return true;
   }
@@ -249,6 +275,26 @@ export class Groups {
     }
     this.events.groupChanged(groupId);
     return isNew;
+  }
+
+  /** Tells the sender that this person has seen the SOS, or is on the way. Returns true when they have just said they're coming. */
+  replySos(userId: string, groupId: string, senderId: string, coming: boolean): boolean {
+    this.activeMember(userId, groupId);
+    const sosAt = this.sosAt(groupId, senderId);
+    if (!sosAt || senderId === userId) throw new AppError(409, 'This SOS has ended.');
+    const given = this.replies.get(groupId)!.get(userId) ?? {};
+    const before = given[senderId]?.sosAt === sosAt ? given[senderId] : null;
+    if (before?.coming === coming) return false;
+    given[senderId] = { sosAt, coming, at: this.now() };
+    this.replies.get(groupId)!.set(userId, given);
+    this.events.repliesChanged(groupId, userId, given);
+    return coming;
+  }
+
+  /** When this person sent an SOS that is still on, or 0. */
+  private sosAt(groupId: string, userId: string): number {
+    const at = this.sos.get(groupId)!.get(userId) ?? 0;
+    return this.now() - at <= SOS_LIFETIME_MS ? at : 0;
   }
 
   /** The sender ends an SOS. The owner can too, in case the sender's phone has died. */
@@ -332,7 +378,12 @@ export class Groups {
         const sharing = m.shareUntil > now;
         return {
           id: m.userId, name: user.name, photoUrl: user.photoUrl, owner: m.role === 'owner', sharing,
-          sosAt: now - (this.sos.get(groupId)!.get(m.userId) ?? -Infinity) <= SOS_LIFETIME_MS ? this.sos.get(groupId)!.get(m.userId)! : 0,
+          trip: this.trips.get(groupId)!.get(m.userId) ?? null,
+          sosAt: this.sosAt(groupId, m.userId),
+          replies: [...this.replies.get(groupId)!].flatMap(([who, given]) => {
+            const reply = given[m.userId];
+            return reply && reply.sosAt === this.sosAt(groupId, m.userId) ? [{ userId: who, coming: reply.coming, at: reply.at }] : [];
+          }).sort((a, b) => a.at - b.at),
           position: sharing ? this.positions.get(groupId)!.get(m.userId) ?? null : null,
         };
       }),

@@ -17,14 +17,14 @@
     <h2>What GeoGang uses</h2>
     <ul>
       <li><strong>From Google sign-in:</strong> your Google account ID, name, email address and profile photo link. GeoGang can't read your mail, files or contacts.</li>
-      <li><strong>Your location:</strong> only after you press "Share my location", and only while the group is open on your screen.</li>
+      <li><strong>Your location:</strong> only after you press "Share my location", and only while the group is open on your screen. If your browser can tell, your battery level is sent with it. Your phone also adds up how far you have travelled and for how long, and sends those totals, not the route.</li>
       <li><strong>Your groups:</strong> their names, who is in them, and how long you chose to share.</li>
       <li><strong>Stops:</strong> places that members add to a group's map, and who added them. While you share your location, GeoGang also notes which stops you reach, and when.</li>
-      <li><strong>SOS:</strong> if you send one, that you sent it and when. It also shares your location with the group for 8 hours, or until you stop sharing.</li>
+      <li><strong>SOS:</strong> if you send one, that you sent it and when. It also shares your location with the group for 8 hours, or until you stop sharing. If you answer someone else's SOS, that you have seen it or are on your way.</li>
     </ul>
     <h2>Who can see it</h2>
     <ul>
-      <li>Members of your group see your name and photo, your location while you share it, and the stops you have reached.</li>
+      <li>Members of your group see your name and photo, your location and battery level while you share them, your trip's distance and time, how you answered an SOS, and the stops you have reached.</li>
       <li>If a group needs approval, its owner also sees your email address when you ask to join.</li>
       <li>The person who runs GeoGang can see the stored account and group details.</li>
     </ul>
@@ -36,8 +36,10 @@
       <li>The stops you have reached are kept in temporary storage for up to 6 hours, even if you stop sharing, and are deleted sooner if you leave the group.</li>
       <li>A record that you sent an SOS is kept in the Google Sheet until it is ended, or for 12 hours. Google Sheets can keep earlier versions of the Sheet for longer.</li>
       <li>If you turn on alerts, an address for your phone is kept by GeoGang until you turn alerts off, sign out, or the phone stops accepting them. People in your groups can see whether you have alerts on.</li>
+      <li>Answers to an SOS and trip totals are kept in temporary storage for up to 6 hours.</li>
+      <li>So that GeoGang opens without a signal, each member's phone keeps a copy of what the group's map last showed them, for up to 24 hours or until they next get a signal. Your own trip totals stay on your phone until you sign out. It also keeps map areas it has shown. If you stop sharing, a phone without a signal can go on showing your last place until then.</li>
       <li>No other location history is stored.</li>
-      <li>Your browser remembers that you are signed in for up to 7 days, or until you sign out.</li>
+      <li>Your browser remembers that you are signed in for up to 7 days after you last use it, or until you sign out. Signing out also deletes the saved copy of your groups.</li>
     </ul>
     <h2>Other services</h2>
     <p>GeoGang uses Google for sign-in and storage, GitHub Pages for this website, OpenFreeMap for the map and Photon, run by komoot, to search for places. Your browser contacts them directly, so they receive your IP address, and OpenFreeMap can tell which area of the map you are viewing. When you search for a stop, Photon receives what you type and the map's rough area, to about 10 km. It never receives your exact location.</p>

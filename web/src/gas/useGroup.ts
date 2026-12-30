@@ -3,15 +3,21 @@ import type { PositionMessage } from '../../../shared/protocol.ts';
 import { ApiError } from '../api.ts';
 import type { GroupView, useGroup as serverUseGroup } from '../useGroup.ts';
 import { onChange, sync } from './api.ts';
+import { forgetGroup, savedGroup, savedGroups, saveGroup } from './saved.ts';
 
 const POLL_MS = 10_000;
 const TIMEOUT_MS = 25_000;
 
 /** Same shape as the WebSocket version. Apps Script can't push, so this asks every few seconds while the page is visible. */
 export const useGroup: typeof serverUseGroup = (groupId) => {
-  const [view, setView] = useState<GroupView>({ status: 'loading' });
+  const [saved] = useState(() => savedGroup(groupId));
+  const [view, setView] = useState<GroupView>(saved ? { status: 'ready', group: saved.group } : { status: 'loading' });
+  /** False while the screen shows only what this phone saved earlier. */
+  const [fresh, setFresh] = useState(false);
+  /** By this phone's clock. */
+  const [updatedAt, setUpdatedAt] = useState(saved?.updatedAt ?? 0);
   const [online, setOnline] = useState(true);
-  const [clockOffset, setClockOffset] = useState(0);
+  const [clockOffset, setClockOffset] = useState(saved?.clockOffset ?? 0);
   const waiting = useRef<PositionMessage | null>(null);
   const sentOnce = useRef(false);
   const refresh = useRef<() => void>(() => undefined);
@@ -36,7 +42,7 @@ export const useGroup: typeof serverUseGroup = (groupId) => {
       request = controller;
       const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
       try {
-        const message = await sync(groupId, position && { lat: position.lat, lng: position.lng, accuracy: position.accuracy }, controller.signal);
+        const message = await sync(groupId, position?.trip, position && { lat: position.lat, lng: position.lng, accuracy: position.accuracy, ...(position.battery === undefined ? {} : { battery: position.battery }) }, controller.signal);
         if (stopped) return;
         failures = 0;
         setOnline(true);
@@ -45,10 +51,15 @@ export const useGroup: typeof serverUseGroup = (groupId) => {
           if (message.type === 'state') {
             // So that the first position of the next share also goes out at once.
             if (message.group.shareUntil === 0) sentOnce.current = false;
-            setClockOffset(message.now - Date.now()); setView({ status: 'ready', group: message.group });
+            const at = Date.now();
+            setClockOffset(message.now - at);
+            setView({ status: 'ready', group: message.group });
+            setFresh(true);
+            setUpdatedAt(at);
+            saveGroup({ group: message.group, updatedAt: at, clockOffset: message.now - at });
           }
           else if (message.type === 'pending') setView({ status: 'pending', groupName: message.groupName });
-          else if (message.type === 'removed') { stopped = true; setView({ status: 'removed' }); }
+          else if (message.type === 'removed') { stopped = true; forgetGroup(groupId); savedGroups.set((savedGroups.get() ?? []).filter((g) => g.id !== groupId)); setView({ status: 'removed' }); }
         }
       } catch (error) {
         if (stopped) return;
@@ -86,5 +97,5 @@ export const useGroup: typeof serverUseGroup = (groupId) => {
     return true;
   }, []);
 
-  return { view, online, clockOffset, send };
+  return { view, online, clockOffset, send, fresh, updatedAt };
 };

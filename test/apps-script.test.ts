@@ -185,3 +185,75 @@ test('an SOS reaches the group, shares the sender, and only the sender or owner 
   ravi.ok('join', { code: invite });
   expect(ravisSos()).toBe(0);
 });
+
+test('the person in trouble sees who has seen the SOS and who is coming', () => {
+  const [asha, ravi, mani] = [signIn('1', 'Asha'), signIn('2', 'Ravi'), signIn('3', 'Mani')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  ravi.ok('join', { code: invite });
+  mani.ok('join', { code: invite });
+  const answers = () => ravi.ok('sync', { groupId }).group.members.find((m: any) => m.id === ravi.id).replies.map((r: any) => [r.userId, r.coming]);
+  const say = (who: typeof asha, coming: boolean, about = ravi.id) => who.call('replySos', { groupId, userId: about, coming });
+  expect(say(asha, true).status).toBe(409);
+  ravi.ok('sos', { groupId });
+  expect(say(ravi, true).status).toBe(409);
+  const reads = gas.sheetReads;
+  say(asha, false);
+  vi.advanceTimersByTime(1_000);
+  say(mani, true);
+  expect(answers()).toEqual([[asha.id, false], [mani.id, true]]);
+  say(asha, true);
+  say(mani, false);
+  expect(Object.fromEntries(answers())).toEqual({ [asha.id]: true, [mani.id]: false });
+  // Answering must stay quick: no waiting for the Sheet.
+  expect(gas.sheetReads).toBe(reads);
+
+  // Answers belong to one SOS. The next one starts empty.
+  ravi.ok('endSos', { groupId, userId: ravi.id });
+  expect(answers()).toEqual([]);
+  vi.advanceTimersByTime(1_000);
+  ravi.ok('sos', { groupId });
+  expect(answers()).toEqual([]);
+  say(mani, true);
+  asha.ok('remove', { groupId, userId: mani.id });
+  expect(answers()).toEqual([]);
+  expect(say(mani, true).status).toBe(404);
+});
+
+test('battery level travels with the position, and nonsense is left out', () => {
+  const asha = signIn('1', 'Asha');
+  const { groupId } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  asha.ok('share', { groupId, hours: 1 });
+  const seen = (battery: unknown) => asha.ok('sync', { groupId, position: { ...at(13.08), battery } }).group.members[0].position.battery;
+  expect([seen(42.4), seen(undefined), seen('full'), seen(900)]).toEqual([42, undefined, undefined, undefined]);
+});
+
+test('someone who keeps using the app stays signed in', () => {
+  const asha = signIn('1', 'Asha');
+  const { groupId } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  const DAY = 86_400_000;
+  expect(asha.ok('sync', { groupId }).token).toBeUndefined();
+  vi.advanceTimersByTime(5 * DAY);
+  const { token } = asha.ok('sync', { groupId });
+  vi.advanceTimersByTime(5 * DAY);
+  expect(asha.call('sync', { groupId }).status).toBe(401);
+  expect(gas.post({ action: 'me', token }).data.id).toBe(asha.id);
+});
+
+test('trip totals reach the group, outlast sharing, and are cleaned up', () => {
+  const [asha, ravi] = [signIn('1', 'Asha'), signIn('2', 'Ravi')];
+  const { groupId, code: invite } = asha.ok('create', { name: 'Trek', approvalRequired: false });
+  ravi.ok('join', { code: invite });
+  ravi.ok('share', { groupId, hours: 1 });
+  const trip = { meters: 5_240, seconds: 7_800, movingSeconds: 6_000 };
+  const seen = () => asha.ok('sync', { groupId }).group.members.find((m: any) => m.id === ravi.id)?.trip;
+  expect(seen()).toBeNull();
+  ravi.ok('sync', { groupId, position: at(9.41), trip });
+  expect(seen()).toEqual(trip);
+  ravi.ok('sync', { groupId, position: at(9.41), trip: { ...trip, meters: 'far' } });
+  expect(seen()).toEqual(trip);
+  ravi.ok('stop', { groupId });
+  expect(seen()).toEqual(trip);
+  ravi.ok('remove', { groupId, userId: ravi.id });
+  ravi.ok('join', { code: invite });
+  expect(seen()).toBeNull();
+});

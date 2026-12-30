@@ -92,6 +92,19 @@ The repo's *Settings > Pages > Source* must be *GitHub Actions*. Every push to `
 - Sending keeps retrying on a bad signal. It also shares the sender's location for 8 hours.
 - The sender ends it with "I'm safe now". The owner can end it too. It ends by itself after 12 hours.
 
+## Trips
+
+Each phone adds up its own distance, time and moving time (`web/src/trip.ts`) and sends only the totals. It ignores steps shorter
+than the GPS accuracy, so standing still doesn't count, and sharp bends are cut slightly. If the page is closed for a while, the
+gap counts as a straight line. After 6 hours without sharing, the next move starts a new trip.
+
+## Without a signal
+
+On the published site, `web/public/sw.js` keeps the page's own files and the map areas a phone has already shown (up to 1,500
+files). `web/src/gas/saved.ts` keeps each group as last seen, for 24 hours. So GeoGang opens and shows last known places, and
+calling 112 and texting a location still work. An SOS, a reply or a position waits and goes out when the signal returns, as long
+as the page stays open.
+
 ## Alerts on locked phones
 
 Works with the Apps Script backend only; the Node server doesn't offer it.

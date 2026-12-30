@@ -204,11 +204,21 @@ dialog.alarm { align-items: center; gap: 12px; padding: 28px 22px max(22px, env(
 .alarm .ghost { display: grid; place-items: center; width: 100%; min-height: 52px; border-radius: 26px; background: rgb(255 255 255 / .16); color: #fff; font-weight: 650; text-decoration: none; }
 .alarm :focus-visible { outline-color: #fff; }
 .alerts > .calling { background: #d5002f; color: #fff; }
-.alerts .calling a, .alerts .calling .link { display: grid; place-items: center; flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; background: #fff; color: #b00026; font-weight: 650; text-decoration: none; }
+.alerts .calling a, .alerts .calling button { display: grid; place-items: center; flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; background: #fff; color: #b00026; font-weight: 650; text-decoration: none; }
+.alerts .calling button[aria-pressed=true] { box-shadow: inset 0 0 0 2px #fff; background: #0a7a43; color: #fff; }
+.alerts .wide { flex-wrap: wrap; padding: 12px 14px; }
+.alerts .wide p { flex: 1 1 calc(100% - 60px); }
+.alerts .wide a, .alerts .wide button { flex: 1 1 auto; }
+@media (max-width: 359px) { .alerts .wide { gap: 8px; } .alerts .calling.wide a, .alerts .calling.wide button { padding: 0 10px; font-size: 15px; } }
 .alerts .calling .link { padding: 0 10px; background: none; color: #fff; }
 .alerts > .safe { background: #0a7a43; color: #fff; }
 .pin.calling { z-index: 4; }
 .pin.calling span { animation: beat 1.2s ease-in-out infinite; }
+
+.answers { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.answers li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 18px; border-radius: 22px; background: var(--field); color: var(--ink); }
+.answers li strong { overflow-wrap: anywhere; }
+.answers .coming { background: #0a7a43; color: #fff; }
 
 /* Adding a stop */
 .adding .sheet { height: auto; max-height: 66%; padding-top: 20px; overflow-y: auto; }
@@ -316,7 +326,6 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
   .alerts > .calling { flex-wrap: wrap; }
   .alerts .calling > svg { display: none; }
   .alerts .calling p { flex: 1 0 100%; }
-  .alerts .calling a { flex: 1; }
 }
 
 /* Alerts on a locked phone */
@@ -327,3 +336,9 @@ dialog::backdrop { background: rgb(8 9 28 / .55); }
 .alerts-panel ol, .alerts-panel ul { display: grid; gap: 8px; margin: 0; padding-left: 22px; color: var(--muted); line-height: 1.4; }
 .alerts-panel li strong { color: var(--ink); }
 .alerts-panel summary { min-height: 44px; display: flex; align-items: center; color: var(--tint-ink); font-weight: 650; cursor: pointer; }
+
+/* Trip totals */
+.trips li { display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 6px 10px 6px 6px; }
+.covered { flex: none; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.live .tabs button { gap: 6px; padding: 0 4px; }
+@media (max-width: 379px) { .live .tabs svg { display: none; } }

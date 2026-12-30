@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { batteryPercent } from './battery.ts';
+import { advance, loadTrip, newTrip, saveTrip, totals } from './trip.ts';
 import { HEARTBEAT_MS, SEND_INTERVAL_MS, type PositionMessage } from '../../shared/protocol.ts';
 
 export type LocationProblem = 'denied' | 'unavailable' | null;
@@ -7,9 +9,17 @@ export type LocationProblem = 'denied' | 'unavailable' | null;
  * Watches this phone's position while `watching` or `sharing`, and sends the newest one every few seconds while `sharing`.
  * One watch does both jobs: a second watch in the same page can wait a long time for its first position.
  */
-export function useLocationSender(watching: boolean, sharing: boolean, send: (message: PositionMessage) => boolean) {
+export function useLocationSender(groupId: string, watching: boolean, sharing: boolean, send: (message: PositionMessage) => boolean) {
   const active = watching || sharing;
   const [here, setHere] = useState<PositionMessage | null>(null);
+  const trip = useRef(loadTrip(groupId));
+  const [tripTotals, setTripTotals] = useState(() => trip.current && totals(trip.current));
+  const resetTrip = useCallback(() => {
+    trip.current = newTrip(Date.now());
+    saveTrip(groupId, trip.current);
+    setTripTotals(totals(trip.current));
+    flushNow.current(true);
+  }, [groupId]);
   const isSharing = useRef(sharing);
   const flushNow = useRef<(first: boolean) => void>(() => undefined);
   const [problem, setProblem] = useState<LocationProblem>(null);
@@ -27,7 +37,8 @@ export function useLocationSender(watching: boolean, sharing: boolean, send: (me
     const flush = () => {
       if (!latest || !isSharing.current || document.visibilityState !== 'visible') return;
       if (Date.now() - sentAt < (latest === sent ? HEARTBEAT_MS : SEND_INTERVAL_MS)) return;
-      if (send(latest)) { sent = latest; sentAt = Date.now(); }
+      const battery = batteryPercent();
+      if (send({ ...latest, ...(battery === undefined ? {} : { battery }), ...(trip.current ? { trip: totals(trip.current) } : {}) })) { sent = latest; sentAt = Date.now(); }
     };
     const start = () => {
       if (watch !== null) navigator.geolocation.clearWatch(watch);
@@ -35,6 +46,11 @@ export function useLocationSender(watching: boolean, sharing: boolean, send: (me
         setProblem(null);
         latest = { type: 'position', lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
         setHere(latest);
+        if (isSharing.current) {
+          trip.current = advance(trip.current, latest, Date.now());
+          saveTrip(groupId, trip.current);
+          setTripTotals(totals(trip.current));
+        }
         flush();
       }, (error) => {
         if (error.code === error.PERMISSION_DENIED) { latest = null; setHere(null); setProblem('denied'); } else setProblem('unavailable');
@@ -61,12 +77,12 @@ export function useLocationSender(watching: boolean, sharing: boolean, send: (me
       if (watch !== null) navigator.geolocation.clearWatch(watch);
       void lock?.release();
     };
-  }, [active, send]);
+  }, [active, send, groupId]);
 
   useEffect(() => {
     isSharing.current = sharing;
     if (sharing) flushNow.current(true);
   }, [sharing]);
 
-  return { problem, here };
+  return { problem, here, trip: tripTotals, resetTrip };
 }

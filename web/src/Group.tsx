@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FOREVER, LIVE_WINDOW_MS, type AppConfig, type GroupState, type Invite, type Member } from '../../shared/protocol.ts';
 import { metersBetween, type Point } from '../../shared/geo.ts';
 import { AlertsOffer, AlertsPanel } from './Alerts.tsx';
@@ -10,7 +10,8 @@ import { MapView, type Pin } from './MapView.tsx';
 import { Icon } from './Icon.tsx';
 import { Ridge } from './Ridge.tsx';
 import { AddStop, StopList, type Radius } from './Stops.tsx';
-import { directionsTo, SosAlarm, SosButton, SosPanel, useAlarms, useSos, type SosControl } from './Sos.tsx';
+import { directionsTo, repliesText, SosAlarm, SosButton, SosPanel, useAlarms, useSos, type SosControl } from './Sos.tsx';
+import { TripList } from './TripList.tsx';
 import { useSheet } from './useSheet.ts';
 import { useArrivalAlerts } from './useArrivalAlerts.ts';
 import { chime } from './sound.ts';
@@ -18,14 +19,14 @@ import { useGroup } from './useGroup.ts';
 import { useLocationSender, type LocationProblem } from './useLocationSender.ts';
 
 export function Group({ groupId, config, back }: { groupId: string; config: AppConfig; back: () => void }) {
-  const { view, online, clockOffset, send } = useGroup(groupId);
+  const { view, online, clockOffset, send, fresh, updatedAt } = useGroup(groupId);
   const [skipped, setSkipped] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   const group = view.status === 'ready' ? view.group : null;
   const sharing = group !== null && group.shareUntil > 0;
   const sos = useSos(group);
-  const { calling, ringing, answer } = useAlarms(groupId, group);
-  const { problem, here } = useLocationSender(sos.open || sos.sending, sharing, send);
+  const { calling, ringing, answer, reply, isComing } = useAlarms(groupId, group, fresh);
+  const { problem, here, trip, resetTrip } = useLocationSender(groupId, sos.open || sos.sending, sharing, send);
   sos.here.current = here;
   const alerts = useAlerts();
   useEffect(() => {
@@ -58,11 +59,15 @@ export function Group({ groupId, config, back }: { groupId: string; config: AppC
       </main>
     );
   }
-  const ready = view.group;
+  // Without a signal the group can't see you move, but your own map still can.
+  const offlineHere = !online && sharing && here ? { ...here, updatedAt: Date.now() + clockOffset } : null;
+  const ready = {
+    ...view.group, members: view.group.members.map((m) => (m.id === view.group.youId ? { ...m, trip: trip ?? m.trip, position: offlineHere ?? m.position } : m)),
+  };
   return (
     <>
       {!sharing && !skipped && !calling.length ? <ShareChoice group={ready} sos={sos} skip={() => setSkipped(true)} /> : (
-        <LiveMap group={ready} online={online} clockOffset={clockOffset} config={config} problem={problem} sos={sos} calling={calling} alerts={alerts} openAlerts={() => setShowAlerts(true)}
+        <LiveMap group={ready} online={online} clockOffset={clockOffset} config={config} problem={problem} sos={sos} calling={calling} reply={reply} isComing={isComing} resetTrip={resetTrip} fresh={fresh} updatedAt={updatedAt} alerts={alerts} openAlerts={() => setShowAlerts(true)}
           selectedId={focusId} setSelectedId={setFocusId}
           back={back} askToShare={() => setSkipped(false)} stopped={() => setSkipped(true)} />
       )}
@@ -70,7 +75,7 @@ export function Group({ groupId, config, back }: { groupId: string; config: AppC
       {sos.open && <SosPanel group={ready} sos={sos} here={here} problem={problem} />}
       {ringing && (
         <SosAlarm key={`${ringing.id}|${ringing.sosAt}`} person={ringing} you={ready.members.find((m) => m.id === ready.youId)!}
-          now={Date.now() + clockOffset} onAnswer={() => { answer(ringing); setFocusId(ringing.id); }} />
+          now={Date.now() + clockOffset} onAnswer={(coming) => { answer(ringing); reply(ringing, coming); setFocusId(ringing.id); }} />
       )}
     </>
   );
@@ -107,7 +112,7 @@ function ShareChoice({ group, sos, skip }: { group: GroupState; sos: SosControl;
       <h1>Share your location?</h1>
       <p>
         {others === 0 ? 'Everyone who joins' : others === 1 ? '1 other person, and anyone who joins later,' : `${others} other people, and anyone who joins later,`} will
-        see where you are while this group is open on your screen. Only your latest position is kept.
+        see where you are, and your battery level if your phone reveals it, while this group is open on your screen. Only your latest position is kept.
       </p>
       <fieldset>
         <legend>How long?</legend>
@@ -130,11 +135,12 @@ function ShareChoice({ group, sos, skip }: { group: GroupState; sos: SosControl;
 interface LiveProps {
   group: GroupState; online: boolean; clockOffset: number; config: AppConfig; problem: LocationProblem;
   sos: SosControl; calling: Member[]; alerts: AlertsControl; openAlerts: () => void; selectedId: string | null; setSelectedId: (id: string | null) => void;
+  reply: (m: Member, coming: boolean) => void; isComing: (m: Member) => boolean; resetTrip: () => void; fresh: boolean; updatedAt: number;
   back: () => void; askToShare: () => void; stopped: () => void;
 }
 
-function LiveMap({ group, online, clockOffset, config, problem, sos, calling, alerts, openAlerts, selectedId, setSelectedId, back, askToShare, stopped }: LiveProps) {
-  const [tab, setTab] = useState<'people' | 'stops'>('people');
+function LiveMap({ group, online, clockOffset, config, problem, sos, calling, reply, isComing, resetTrip, fresh, updatedAt, alerts, openAlerts, selectedId, setSelectedId, back, askToShare, stopped }: LiveProps) {
+  const [tab, setTab] = useState<'people' | 'stops' | 'trip'>('people');
   const sheetRef = useRef<HTMLElement>(null);
   const { snap, setSnap, size, handle } = useSheet(sheetRef);
   const [adding, setAdding] = useState(false);
@@ -157,6 +163,12 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, al
     setTimeout(() => setSafe(''), 15_000);
     // `calling` is rebuilt on every render, so compare when the group itself changes.
   }, [group]);
+  const comingToYou = group.members.find((m) => m.id === group.youId)!.replies.filter((r) => r.coming).length;
+  const wasComing = useRef(comingToYou);
+  useEffect(() => {
+    if (comingToYou > wasComing.current) chime();
+    wasComing.current = comingToYou;
+  }, [comingToYou]);
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 5_000);
@@ -170,7 +182,20 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, al
   const isLive = (m: Member) => age(m) < LIVE_WINDOW_MS;
   const colors = colorsFor(group.members.map((m) => m.id));
   const colorOf = (m: Member) => (!isLive(m) ? STALE_COLOR : m.id === you.id ? YOU_COLOR : colors.get(m.id)!);
-  const seen = (m: Member) => (!m.sharing ? 'Not sharing' : !m.position ? 'Finding location' : isLive(m) ? 'Live' : `Last seen ${agoText(age(m)).toLowerCase()}`);
+  const seen = (m: Member) => (!m.sharing ? 'Not sharing' : !m.position ? 'Finding location' : `${isLive(m) ? 'Live' : `Last seen ${agoText(age(m)).toLowerCase()}`}${m.position.battery === undefined ? '' : `, battery ${m.position.battery}%`}`);
+  const othersText = (m: Member) => {
+    const others = m.replies.filter((r) => r.userId !== you.id);
+    return others.length || !m.replies.length && !isComing(m) ? ` ${repliesText(others, nameOf)}` : '';
+  };
+  const alertsRef = useRef<HTMLDivElement>(null);
+  const [covered, setCovered] = useState(0);
+  const strips = calling.length + (you.sosAt > 0 ? 1 : 0);
+  useLayoutEffect(() => {
+    const [bar, sheet] = [alertsRef.current!.getBoundingClientRect(), sheetRef.current!.getBoundingClientRect()];
+    // Only when it sits above the free part of the map, and never so much that nothing is left.
+    setCovered(strips ? Math.min(bar.bottom, Math.max(0, sheet.top > bar.bottom ? sheet.top - 150 : window.innerHeight / 3)) : 0);
+  }, [strips]);
+  const status = !online ? `No signal${updatedAt ? `, from ${agoText(Math.max(0, Date.now() - updatedAt)).toLowerCase()}` : ''}` : fresh ? `${group.members.filter(isLive).length} of ${group.members.length} live` : 'Updating…';
   const distanceTo = (point: Point | null) => (point && you.position ? metersBetween(you.position, point) : null);
 
   const pins: Pin[] = group.members.flatMap((m) => (m.position ? [{
@@ -191,25 +216,33 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, al
       <MapView styleUrl={config.mapStyleUrl} pins={pins} stops={group.stops} youId={you.id} selectedId={selectedId}
         onSelectPerson={(id) => { setSelectedId(id); if (!adding) setTab('people'); }}
         onSelectStop={(id) => { setSelectedId(id); if (!adding) setTab('stops'); }}
-        placing={adding ? radius : null} centre={centre} goTo={goTo} panel={size} />
+        placing={adding ? radius : null} centre={centre} goTo={goTo} panel={size} covered={covered} />
       <header className="bar">
         <button className="round" aria-label="Back to your groups" onClick={back}><Icon name="back" /></button>
         <div className="title">
           <h1>{group.name}</h1>
-          <p role="status" className={online && liveCount ? 'on' : ''}>{online ? `${liveCount} of ${group.members.length} live` : 'Reconnecting…'}</p>
+          <p role="status" className={online && fresh && liveCount ? 'on' : ''}>{status}</p>
         </div>
         <button className={group.pending.length ? 'pill hot' : 'pill'} onClick={() => setShowManage(true)}>
           <Icon name={group.owner ? 'invite' : 'more'} size={20} />
           {group.owner ? (group.pending.length ? `Approve ${group.pending.length}` : 'Invite') : 'Group'}
         </button>
       </header>
-      <div className="alerts" role="alert">
-        {calling.map((m) => (
-          <div key={m.id} className="calling">
+      <div className="alerts" role="alert" ref={alertsRef}>
+        {you.sosAt > 0 && (
+          <div className="calling">
             <Icon name="siren" />
-            <p><strong>{m.name} needs help</strong><small>SOS {agoText(Math.max(0, now - m.sosAt)).toLowerCase()}{m.position ? `, ${seen(m).toLowerCase()}` : ', no location yet'}</small></p>
+            <p><strong>Your SOS is on</strong><small>{repliesText(you.replies, nameOf)}</small></p>
+            <button onClick={sos.show}>Open</button>
+          </div>
+        )}
+        {calling.map((m) => (
+          <div key={m.id} className="calling wide">
+            <Icon name="siren" />
+            <p><strong>{m.name} needs help</strong><small>SOS {agoText(Math.max(0, now - m.sosAt)).toLowerCase()}{m.position ? `, ${seen(m).toLowerCase()}` : ', no location yet'}.{othersText(m)}</small></p>
+            <button aria-pressed={isComing(m)} onClick={() => reply(m, !isComing(m))}>{isComing(m) ? 'You’re coming' : 'I’m coming'}</button>
             {m.position && <a href={directionsTo(m.position)} target="_blank" rel="noopener noreferrer">Directions</a>}
-            {group.owner && <button className="link" onClick={() => setEnding(m.id)}>End</button>}
+            {group.owner && <button className="link" aria-label={`End ${m.name}’s SOS`} onClick={() => setEnding(m.id)}>End</button>}
           </div>
         ))}
         {safe && <div className="safe"><Icon name="people" /><p><strong>{safe} is safe</strong><small>The SOS has ended</small></p></div>}
@@ -229,11 +262,14 @@ function LiveMap({ group, online, clockOffset, config, problem, sos, calling, al
             <div className="tabs" role="group" aria-label="Show">
               <button aria-pressed={tab === 'people'} onClick={() => show('people')}><Icon name="people" size={20} />People <span>{group.members.length}</span></button>
               <button aria-pressed={tab === 'stops'} onClick={() => show('stops')}><Icon name="flag" size={20} />Stops <span>{group.stops.length}</span></button>
+              <button aria-pressed={tab === 'trip'} onClick={() => show('trip')}><Icon name="route" size={20} />Trip</button>
             </div>
             <div className="scroller">
               {tab === 'stops' ? (
                 <StopList group={group} nameOf={nameOf} distanceTo={distanceTo} selectedId={selectedId} onSelect={(s) => setSelectedId(s.id)}
                   onAdd={() => { setSelectedId(null); setAdding(true); }} />
+              ) : tab === 'trip' ? (
+                <TripList members={group.members} youId={you.id} colorOf={colorOf} reset={resetTrip} />
               ) : (
                 <>
                 <AlertsOffer alerts={alerts} open={openAlerts} />

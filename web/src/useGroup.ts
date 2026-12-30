@@ -41,7 +41,7 @@ export function useGroup(groupId: string) {
               status: 'ready',
               group: {
                 ...current.group,
-                members: current.group.members.map((m) => m.id === message.userId ? { ...m, position: message.position } : m),
+                members: current.group.members.map((m) => m.id === message.userId ? { ...m, position: message.position, trip: message.trip ?? m.trip } : m),
               },
             });
         }
@@ -81,5 +81,6 @@ export function useGroup(groupId: string) {
     return true;
   }, []);
 
-  return { view, online, clockOffset, send };
+  // This server's page isn't kept on the phone, so whatever it shows came from the server.
+  return { view, online, clockOffset, send, fresh: true, updatedAt: 0 };
 }

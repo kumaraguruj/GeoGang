@@ -56,9 +56,11 @@ interface Props {
   goTo: RefObject<(point: Point) => void>;
   /** The list panel's size, so the map can keep its middle clear of it. */
   panel: { width: number; height: number };
+  /** Height taken by the SOS strips at the top. */
+  covered: number;
 }
 
-export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre, goTo, panel }: Props) {
+export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPerson, onSelectStop, placing, centre, goTo, panel, covered }: Props) {
   const dark = useDark();
   // The default map has a night version. A custom style is used as it is.
   const style = dark ? styleUrl.replace(/\/styles\/liberty$/, '/styles/fiord') : styleUrl;
@@ -80,13 +82,15 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
   // A jump, not a flight: the place may be hundreds of kilometres away.
   goTo.current = ({ lat, lng }) => mapRef.current?.jumpTo({ center: [lng, lat], zoom: 15 });
 
+  /** Until the panel has a size, there is no telling which part of the map is free. */
+  const measured = panel.height > 0;
   const fitAll = () => {
     const map = mapRef.current;
-    if (!map || !(pins.length || stops.length)) return;
+    if (!map || !measured || !(pins.length || stops.length)) return;
     const bounds = new LngLatBounds();
     // Clears the header and a pin's height, but leaves room on short screens.
     const free = map.getContainer().clientHeight - inset.bottom;
-    const top = Math.min(beside ? 90 : 150, free * 0.4);
+    const top = covered ? Math.min(64, Math.max(0, free - covered) * 0.4) : Math.min(beside ? 90 : 150, free * 0.4);
     for (const { position } of pins) bounds.extend([position.lng, position.lat]);
     for (const stop of stops) bounds.extend([stop.lng, stop.lat]);
     const animate = fitted.current && !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -123,7 +127,7 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
 
   // Keep the middle of the map in the part that nothing covers.
   const inset = beside ? { left: panel.width + 12, bottom: 0 } : { left: 0, bottom: Math.min(panel.height, (box.current?.clientHeight ?? 0) * 0.62) };
-  useEffect(() => { mapRef.current?.setPadding({ top: 0, right: 0, ...inset }); }, [style, inset.left, inset.bottom]);
+  useEffect(() => { mapRef.current?.setPadding({ top: covered, right: 0, ...inset }); }, [style, inset.left, inset.bottom, covered]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -197,6 +201,8 @@ export function MapView({ styleUrl, pins, stops, youId, selectedId, onSelectPers
     const map = mapRef.current;
     if (aiming && map && map.getZoom() < 13) map.easeTo({ zoom: 13, ...(you ? { center: [you.lng, you.lat] as [number, number] } : {}) });
   }, [aiming]);
+
+  useEffect(() => { if (measured && !fitted.current) fitAll(); }, [measured]);
 
   // When you start sharing, bring yourself and everyone else into view.
   const placed = you !== null;

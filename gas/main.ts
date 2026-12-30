@@ -1,15 +1,15 @@
 import { AppError, Groups, type GroupEvents } from '../server/groups.ts';
 import { STOP_RADII } from '../shared/constants.ts';
-import type { AlertMessage, Position, ServerMessage } from '../shared/protocol.ts';
+import type { AlertMessage, Position, ServerMessage, Trip } from '../shared/protocol.ts';
 import { addPhone, alertPeople, alertsKey, peopleWithAlerts, removePhones } from './alerts.ts';
-import { newSession, readSession, scriptCrypto, verifyGoogle } from './auth.ts';
+import { newSession, readSession, renewSession, scriptCrypto, verifyGoogle } from './auth.ts';
 import {
-  forgetPeople, forgetPositions, readCached, readLive, readSheet, saveSheet, underLimit, withLock, writePosition, writeReached, type SheetData, type SheetTab,
+  forgetPeople, forgetPositions, readCached, readLive, readSheet, saveSheet, underLimit, withLock, writePosition, writeReached, writeReplies, writeTrip, type SheetData, type SheetTab,
 } from './storage.ts';
 
 type Body = Record<string, unknown>;
 
-const quiet: GroupEvents = { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {}, arrivalsChanged() {} };
+const quiet: GroupEvents = { dirty() {}, groupChanged() {}, positionChanged() {}, memberRemoved() {}, arrivalsChanged() {}, repliesChanged() {} };
 
 function text(body: Body, key: string, max: number, problem: string): string {
   const value = body[key];
@@ -20,10 +20,16 @@ const groupIdIn = (body: Body) => text(body, 'groupId', 36, 'Group not found.');
 const userIdIn = (body: Body) => text(body, 'userId', 100, 'Person not found.');
 
 function positionIn(value: unknown): Omit<Position, 'updatedAt'> {
-  const { lat, lng, accuracy } = (value ?? {}) as Record<string, unknown>;
+  const { lat, lng, accuracy, battery } = (value ?? {}) as Record<string, unknown>;
   const within = (n: unknown, min: number, max: number): n is number => typeof n === 'number' && n >= min && n <= max;
   if (!within(lat, -90, 90) || !within(lng, -180, 180) || !within(accuracy, 0, 100_000)) throw new AppError(400, 'That position is not valid.');
-  return { lat, lng, accuracy };
+  return { lat, lng, accuracy, ...(within(battery, 0, 100) ? { battery: Math.round(battery) } : {}) };
+}
+
+function tripIn(value: unknown): Trip | null {
+  const { meters, seconds, movingSeconds } = (value ?? {}) as Record<string, unknown>;
+  const amount = (n: unknown, max: number): n is number => typeof n === 'number' && n >= 0 && n <= max;
+  return amount(meters, 10_000_000) && amount(seconds, 5_000_000) && amount(movingSeconds, 5_000_000) ? { meters, seconds, movingSeconds } : null;
 }
 
 /** Runs one change to the shared data, start to finish, before the next one begins. */
@@ -43,9 +49,13 @@ const peopleIn = (data: SheetData, groupId: string) => data.Members.filter((m) =
 
 /** Tells everyone else in the group, on phones where GeoGang is closed or locked. */
 function tellGroup(from: string, groupId: string, userId: string, about: Pick<AlertMessage, 'kind' | 'at' | 'stop' | 'lat' | 'lng'>): void {
+  const others = readCached().Members.filter((m) => m.groupId === groupId && m.status === 'active' && m.userId !== from).map((m) => m.userId);
+  tellPeople(others, groupId, userId, about);
+}
+
+function tellPeople(to: string[], groupId: string, userId: string, about: Pick<AlertMessage, 'kind' | 'at' | 'stop' | 'lat' | 'lng'>): void {
   const data = readCached();
-  const others = data.Members.filter((m) => m.groupId === groupId && m.status === 'active' && m.userId !== from).map((m) => m.userId);
-  alertPeople(others, {
+  alertPeople(to, {
     ...about, groupId, userId,
     groupName: data.Groups.find((g) => g.groupId === groupId)?.name ?? '',
     person: data.Users.find((u) => u.userId === userId)?.name ?? 'Someone',
@@ -56,8 +66,8 @@ function tellGroup(from: string, groupId: string, userId: string, about: Pick<Al
 function sync(userId: string, body: Body): ServerMessage {
   const groupId = groupIdIn(body);
   const data = readCached();
-  const { positions, arrivals } = readLive(groupId, peopleIn(data, groupId));
-  const before = { ...arrivals.find((a) => a.userId === userId)?.reached };
+  const { positions, ...live } = readLive(groupId, peopleIn(data, groupId));
+  const before = { ...live.arrivals.find((a) => a.userId === userId)?.reached };
   const newlyReached: { stop: string; at: number }[] = [];
   const groups = new Groups({ ...data, LastLocations: positions }, scriptCrypto, {
     ...quiet,
@@ -68,14 +78,15 @@ function sync(userId: string, body: Body): ServerMessage {
         if (stop.groupId === id && at !== undefined && at !== before[stop.stopId]) newlyReached.push({ stop: stop.name, at });
       }
     },
-    positionChanged: (id, who, position) => {
+    positionChanged: (id, who, position, trip) => {
+      if (trip) writeTrip(id, who, trip);
       writePosition(id, who, position, data.Members.find((m) => m.groupId === id && m.userId === who)!.shareUntil);
     },
-  }, Date.now, arrivals);
+  }, Date.now, live);
   const membership = groups.membership(userId, groupId);
   if (!membership) return { type: 'removed' };
   if (membership.status === 'pending') return { type: 'pending', groupName: membership.groupName };
-  if (body.position) groups.updatePosition(userId, groupId, positionIn(body.position));
+  if (body.position) groups.updatePosition(userId, groupId, positionIn(body.position), tripIn(body.trip));
   for (const reached of newlyReached) tellGroup(userId, groupId, userId, { kind: 'reached', ...reached });
   const group = groups.stateFor(userId, groupId);
   const able = peopleWithAlerts();
@@ -102,7 +113,12 @@ function handle(body: Body): unknown {
   };
 
   switch (body.action) {
-    case 'sync': return sync(userId, body);
+    case 'sync': {
+      const message = sync(userId, body);
+      // Using the app keeps you signed in. A trek is a bad place to be asked for a password.
+      const token = message.type === 'state' ? renewSession(body.token) : null;
+      return token ? { ...message, token } : message;
+    }
     case 'me': return viewer().me;
     case 'groups': return viewer().groups.listFor(userId);
     case 'create': {
@@ -152,6 +168,14 @@ function handle(body: Body): unknown {
     case 'endSos': {
       const [groupId, about] = [groupIdIn(body), userIdIn(body)];
       if (change((groups) => groups.endSos(userId, groupId, about))) tellGroup(userId, groupId, about, { kind: 'safe', at: Date.now() });
+      return null;
+    }
+    case 'replySos': {
+      const [groupId, sender] = [groupIdIn(body), userIdIn(body)];
+      const data = readCached();
+      const { replies } = readLive(groupId, [userId]);
+      const groups = new Groups({ ...data, LastLocations: [] }, scriptCrypto, { ...quiet, repliesChanged: writeReplies }, Date.now, { replies });
+      if (groups.replySos(userId, groupId, sender, body.coming === true)) tellPeople([sender], groupId, userId, { kind: 'coming', at: Date.now() });
       return null;
     }
     case 'alertsKey': viewer(); return alertsKey();

@@ -1,5 +1,5 @@
 import type { WebSocket } from 'ws';
-import { positionMessage, type Position, type ServerMessage } from '../shared/protocol.ts';
+import { positionMessage, type Position, Trip, type ServerMessage } from '../shared/protocol.ts';
 import type { Groups } from './groups.ts';
 
 const MIN_POSITION_GAP_MS = 2_000;
@@ -39,10 +39,10 @@ export class Realtime {
     for (const client of this.rooms.get(groupId) ?? []) this.sendState(client);
   }
 
-  positionChanged(groupId: string, userId: string, position: Position): void {
+  positionChanged(groupId: string, userId: string, position: Position, trip: Trip | null): void {
     for (const client of this.rooms.get(groupId) ?? []) {
       if (this.groups.membership(client.userId, groupId)?.status === 'active') {
-        this.send(client.socket, { type: 'position', userId, position });
+        this.send(client.socket, { type: 'position', userId, position, trip });
       }
     }
   }

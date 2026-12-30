@@ -1,7 +1,7 @@
-import type { Reached } from '../server/groups.ts';
+import type { Live, Reached, Replies } from '../server/groups.ts';
 import { ARRIVAL_LIFETIME_MS } from '../shared/constants.ts';
 import type { Row } from '../server/tables.ts';
-import type { Position } from '../shared/protocol.ts';
+import type { Position, Trip } from '../shared/protocol.ts';
 
 /** What the Sheet holds. Positions and arrivals are deliberately absent: Sheets keeps version history, a cache doesn't. */
 export interface SheetData { Users: Row<'Users'>[]; Groups: Row<'Groups'>[]; Members: Row<'Members'>[]; Stops: Row<'Stops'>[]; SOS: Row<'SOS'>[] }
@@ -118,19 +118,29 @@ const positionKey = (groupId: string, userId: string) => `at:${groupId}:${userId
 
 const reachedKey = (groupId: string, userId: string) => `reached:${groupId}:${userId}`;
 
-/** Where people are, and which stops they have reached. */
-export function readLive(groupId: string, userIds: string[]) {
-  const keys = userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]);
+const repliesKey = (groupId: string, userId: string) => `replies:${groupId}:${userId}`;
+const tripKey = (groupId: string, userId: string) => `trip:${groupId}:${userId}`;
+const liveKeys = (groupId: string, userId: string) => [positionKey(groupId, userId), reachedKey(groupId, userId), repliesKey(groupId, userId), tripKey(groupId, userId)];
+
+/** Where people are, which stops they have reached, and how they answered an SOS. */
+export function readLive(groupId: string, userIds: string[]): Live & { positions: Row<'LastLocations'>[] } {
+  const keys = userIds.flatMap((id) => liveKeys(groupId, id));
   const found = (keys.length ? cache().getAll(keys) : {}) as Record<string, string>;
   const positions: Row<'LastLocations'>[] = [];
-  const arrivals: { groupId: string; userId: string; reached: Reached }[] = [];
+  const arrivals: Live['arrivals'] = [];
+  const trips: Live['trips'] = [];
+  const replies: Live['replies'] = [];
   for (const userId of userIds) {
+    const trip = found[tripKey(groupId, userId)];
+    if (trip) trips.push({ groupId, userId, trip: JSON.parse(trip) as Trip });
+    const answers = found[repliesKey(groupId, userId)];
+    if (answers) replies.push({ groupId, userId, replies: JSON.parse(answers) as Replies });
     const position = found[positionKey(groupId, userId)];
     const reached = found[reachedKey(groupId, userId)];
     if (position) positions.push({ groupId, userId, ...(JSON.parse(position) as Position) });
     if (reached) arrivals.push({ groupId, userId, reached: JSON.parse(reached) as Reached });
   }
-  return { positions, arrivals };
+  return { positions, arrivals, replies, trips };
 }
 
 /** Only this person's own phone writes this entry, so two phones never overwrite each other. */
@@ -140,7 +150,16 @@ export function writeReached(groupId: string, userId: string, reached: Reached):
 }
 
 export function forgetPeople(groupId: string, userIds: string[]): void {
-  if (userIds.length) cache().removeAll(userIds.flatMap((id) => [positionKey(groupId, id), reachedKey(groupId, id)]));
+  if (userIds.length) cache().removeAll(userIds.flatMap((id) => liveKeys(groupId, id)));
+}
+
+/** Like writeReached, only the person who answered writes this. */
+export function writeReplies(groupId: string, userId: string, replies: Replies): void {
+  cache().put(repliesKey(groupId, userId), JSON.stringify(replies), MAX_CACHE_SECONDS);
+}
+
+export function writeTrip(groupId: string, userId: string, trip: Trip): void {
+  cache().put(tripKey(groupId, userId), JSON.stringify(trip), MAX_CACHE_SECONDS);
 }
 
 export function writePosition(groupId: string, userId: string, position: Position, shareUntil: number): void {

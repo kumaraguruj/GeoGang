@@ -150,3 +150,17 @@ test('a test alert reaches only the phone that asked, after time to lock it', ()
   expect([one.read().length, two.read()[0]?.kind, gas.slept]).toEqual([0, 'test', 8_000]);
   expect(ravi.call('testAlert', { groupId, endpoint: 'https://fcm.googleapis.com/fcm/send/someone-else' }).status).toBe(502);
 });
+
+test('the person in trouble is told, even when locked, that someone is coming', () => {
+  const { asha, ravi, mani, groupId } = trio();
+  const [ashas, ravis] = [phone('a'), phone('r')];
+  asha.ok('alertsOn', { subscription: ashas.subscription });
+  ravi.ok('alertsOn', { subscription: ravis.subscription });
+  ravi.ok('sos', { groupId });
+  mani.ok('replySos', { groupId, userId: ravi.id, coming: false });
+  expect(ravis.read()).toEqual([]);
+  mani.ok('replySos', { groupId, userId: ravi.id, coming: true });
+  mani.ok('replySos', { groupId, userId: ravi.id, coming: true });
+  expect(ravis.read()).toMatchObject([{ kind: 'coming', person: 'Mani', userId: mani.id }]);
+  expect(ashas.read()).toHaveLength(1);
+});
